@@ -10,6 +10,7 @@ const { createObjectStorage } = require('./storage');
 const objectStorage = createObjectStorage();
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // Настройка папки для загрузки медиафайлов и кружочков
