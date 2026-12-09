@@ -1317,12 +1317,12 @@
     });
 
     // КОНТАКТЫ И ПОИСК
-    let contacts = JSON.parse(localStorage.getItem('khram_contacts') || '[]');
-    let myGroups = JSON.parse(localStorage.getItem('khram_groups') || '[]');
+    let contacts = JSON.parse(localStorage.getItem('khram_contacts_' + myProfile.uid) || '[]');
+    let myGroups = JSON.parse(localStorage.getItem('khram_groups_' + myProfile.uid) || '[]');
     socket.on('my-groups', (serverGroups) => {
       if (!Array.isArray(serverGroups)) return;
       myGroups = serverGroups;
-      localStorage.setItem('khram_groups', JSON.stringify(myGroups));
+      localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
       renderContacts();
     });
     socket.on('chat-error', (data) => {
@@ -1378,7 +1378,7 @@
           }
         }
       });
-      localStorage.setItem('khram_contacts', JSON.stringify(contacts));
+      localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
       renderContacts();
       alert(newCount > 0 ? `🎉 Найдено новых пользователей: ${newCount}!` : 'Поиск завершен.');
     });
@@ -1433,7 +1433,7 @@
     let isCurrentGroup = false;
 
     function getHistoryKey(targetUid) {
-      return `khram_history_${targetUid}`;
+      return `khram_history_${myProfile.uid}_${targetUid}`;
     }
 
     function openChat(targetUid, name, avatar, isGroup) {
@@ -1734,7 +1734,7 @@
             name: msg.senderName || 'Пользователь',
             avatar: ''
           });
-          localStorage.setItem('khram_contacts', JSON.stringify(contacts));
+          localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
           renderContacts();
         }
       }
@@ -1767,10 +1767,10 @@
 
         if (isCurrentGroup) {
           myGroups = myGroups.filter(g => g.id !== currentChatUid);
-          localStorage.setItem('khram_groups', JSON.stringify(myGroups));
+          localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
         } else {
           contacts = contacts.filter(c => c.uid !== currentChatUid);
-          localStorage.setItem('khram_contacts', JSON.stringify(contacts));
+          localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
         }
 
         socket.emit('delete-chat', { chatId: currentChatUid, isGroup: isCurrentGroup, userUid: myProfile.uid });
@@ -1827,7 +1827,7 @@
     socket.on('group-created', (group) => {
       if (!myGroups.some(g => g.id === group.id)) {
         myGroups.push(group);
-        localStorage.setItem('khram_groups', JSON.stringify(myGroups));
+        localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
         renderContacts();
       }
     });
