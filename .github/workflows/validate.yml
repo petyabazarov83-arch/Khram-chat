@@ -1,0 +1,21 @@
+name: Validate Node.js
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - feature/phone-auth-and-owner-test-accounts
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: node --check server.js
+      - run: node --check auth.js
+      - run: node --check chatStore.js
+      - run: node --check storage.js
+      - run: node -e "const fs=require('fs'); for (const f of ['public/login.html','public/index.html']) { const s=fs.readFileSync(f,'utf8'); for (const m of s.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)) new Function(m[1]); }"
