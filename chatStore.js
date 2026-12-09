@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 
-function createChatStore(pool) {
+function createChatStore(pool, objectStorage = null) {
   if (!pool) throw new Error('Для постоянного хранения нужна PostgreSQL.');
   const directChatId = (a, b) => [String(a), String(b)].sort().join('_');
 
@@ -25,8 +25,12 @@ function createChatStore(pool) {
       senderName: actor.username,
       targetUid,
       isGroup,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      timestamp: typeof message.timestamp === 'string' ? message.timestamp.slice(0, 8) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
+    if (payload.storageKey) {
+      if (!objectStorage || !/^uploads\\/[a-f0-9-]+[.a-z0-9]*$/i.test(payload.storageKey)) throw new Error('Файл не привязан к постоянному хранилищу.');
+      payload.content = await objectStorage.signedUrl(payload.storageKey);
+    }
     const result = await pool.query(
       'INSERT INTO messages (id,chat_id,sender_uid,target_uid,is_group,payload) VALUES ($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT (id) DO NOTHING RETURNING payload',
       [payload.id, chatId, actor.uid, targetUid, isGroup, JSON.stringify(payload)]
@@ -61,7 +65,16 @@ function createChatStore(pool) {
       if (hidden.rowCount) return [];
     }
     const result = await pool.query('SELECT payload FROM messages WHERE chat_id=$1 ORDER BY created_at DESC LIMIT 500', [chatId]);
-    return result.rows.reverse().map(row => row.payload);
+    const messages = result.rows.reverse().map(row => row.payload);
+    if (objectStorage) {
+      for (const message of messages) {
+        if (message && message.storageKey) {
+          try { message.content = await objectStorage.signedUrl(message.storageKey); }
+          catch { message.content = ''; message.fileUnavailable = true; }
+        }
+      }
+    }
+    return messages;
   }
 
   async function editMessage(actor, data) {
