@@ -957,6 +957,216 @@
       }
     }
 
+  
+    /* Desktop chat repair: one fixed-height app grid and a permanently visible composer. */
+    @media (min-width: 768px) {
+      html, body {
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+        overflow: hidden !important;
+      }
+
+      #app {
+        display: grid !important;
+        grid-template-columns: clamp(220px, 23vw, 290px) minmax(0, 1fr) !important;
+        grid-template-rows: 68px 54px minmax(0, 1fr) !important;
+        width: 100%;
+        max-width: 1680px;
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        overflow: hidden !important;
+        margin: 0 auto;
+      }
+
+      #main-header {
+        grid-column: 1;
+        grid-row: 1;
+        position: static !important;
+        width: auto !important;
+        min-width: 0;
+      }
+
+      #main-tabs, .nav-tabs {
+        grid-column: 1;
+        grid-row: 2;
+        position: static !important;
+        width: auto !important;
+        min-width: 0;
+      }
+
+      #chats-page, #profile-page, #settings-page {
+        grid-column: 1;
+        grid-row: 3;
+        width: 100% !important;
+        min-width: 0;
+        min-height: 0;
+        margin: 0 !important;
+        overflow: hidden;
+      }
+
+      #chat-window-modal.page {
+        grid-column: 2;
+        grid-row: 1 / 4;
+        position: relative !important;
+        inset: auto !important;
+        width: auto !important;
+        height: 100% !important;
+        min-width: 0;
+        min-height: 0;
+        max-height: 100dvh;
+        margin: 0 !important;
+        padding: 0 !important;
+        flex-direction: column !important;
+        overflow: hidden !important;
+        z-index: 3 !important;
+        background: var(--bg-main);
+      }
+
+      #chat-window-modal.page:not(.active) {
+        display: none !important;
+      }
+
+      #chat-window-modal.page.active {
+        display: flex !important;
+      }
+
+      #chat-header {
+        display: flex !important;
+        position: relative;
+        inset: auto;
+        flex: 0 0 68px !important;
+        min-height: 68px;
+        width: 100%;
+        min-width: 0;
+        overflow: visible;
+      }
+
+      #chat-header > div:nth-child(2) {
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+
+      #chat-header > div:last-child {
+        display: flex !important;
+        flex: 0 0 auto;
+        align-items: center;
+        flex-wrap: nowrap;
+        gap: 6px !important;
+      }
+
+      #messages {
+        display: flex !important;
+        flex: 1 1 0 !important;
+        width: 100%;
+        height: auto !important;
+        min-width: 0;
+        min-height: 0;
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+        overscroll-behavior: contain;
+      }
+
+      #controls {
+        display: block !important;
+        visibility: visible !important;
+        position: relative !important;
+        inset: auto !important;
+        flex: 0 0 auto !important;
+        width: 100%;
+        min-width: 0;
+        min-height: 68px;
+        margin: 0;
+        z-index: 4;
+        border-top: 1px solid var(--border-color);
+        background: var(--bg-panel) !important;
+      }
+
+      .input-row {
+        display: flex !important;
+        visibility: visible !important;
+        align-items: center;
+        flex-wrap: nowrap !important;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .input-row > label,
+      .input-row > button {
+        display: flex !important;
+        visibility: visible !important;
+        flex: 0 0 40px;
+        width: 40px;
+        height: 40px;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #audio-timer {
+        flex: 0 0 auto;
+      }
+
+      #input {
+        display: block !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        flex: 1 1 120px !important;
+        width: auto !important;
+        min-width: 80px !important;
+        height: 42px;
+      }
+
+      #send-btn {
+        flex: 0 0 42px !important;
+        width: 42px !important;
+        height: 42px !important;
+      }
+    }
+
+    @media (min-width: 768px) and (max-width: 900px) {
+      #app {
+        grid-template-columns: 210px minmax(0, 1fr) !important;
+      }
+
+      #chat-header {
+        gap: 6px !important;
+        padding-left: 10px !important;
+        padding-right: 10px !important;
+      }
+
+      #chat-header .btn-icon {
+        width: 34px;
+        height: 34px;
+      }
+
+      #start-call-btn {
+        padding: 7px 9px;
+        font-size: 12px;
+      }
+
+      #controls {
+        padding: 8px !important;
+      }
+
+      .input-row {
+        gap: 5px !important;
+      }
+
+      .input-row > label,
+      .input-row > button {
+        flex-basis: 36px;
+        width: 36px;
+        height: 36px;
+      }
+
+      #send-btn {
+        flex-basis: 38px !important;
+        width: 38px !important;
+        height: 38px !important;
+      }
+    }
+
   </style>
 </head>
 <body>
