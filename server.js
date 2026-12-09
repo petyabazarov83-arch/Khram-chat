@@ -275,16 +275,14 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('sync-contacts', (phones) => {
+  socket.on('sync-contacts', async (phones) => {
     if (!socket.authUser || !Array.isArray(phones)) return;
-    const matchedContacts = [];
-    const cleanPhones = phones.map(phone => String(phone).replace(/\D/g, ''));
-    users.forEach(profile => {
-      if (profile.phone && cleanPhones.includes(String(profile.phone).replace(/\D/g, ''))) {
-        matchedContacts.push({ uid: profile.uid, name: profile.username, avatar: profile.avatar, phone: profile.phone });
-      }
-    });
-    socket.emit('contacts-synced', matchedContacts);
+    try {
+      const matchedContacts = await auth.findContactsByPhones(socket.authUser, phones);
+      socket.emit('contacts-synced', matchedContacts);
+    } catch (error) {
+      socket.emit('phone-search-error', { error: error.message || 'Не удалось выполнить поиск по номерам.' });
+    }
   });
 
   // WebRTC Сигналинг
