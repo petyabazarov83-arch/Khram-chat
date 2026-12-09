@@ -18,8 +18,10 @@ function createAuth({ app, io }) {
   const jwtSecret = process.env.AUTH_JWT_SECRET;
   const adminPhone = normalizePhone(process.env.ADMIN_PHONE);
   const twilioReady = Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
-  const testLoginEnabled = Boolean(pool && jwtSecret && process.env.TEST_ACCOUNT_CODE);
-  const authEnabled = Boolean(pool && jwtSecret && twilioReady);
+  const jwtReady = typeof jwtSecret === 'string' && Buffer.byteLength(jwtSecret) >= 32;
+  const ownerPhoneReady = /^\\+[1-9]\\d{7,14}$/.test(adminPhone);
+  const testLoginEnabled = Boolean(pool && jwtReady && typeof process.env.TEST_ACCOUNT_CODE === 'string' && process.env.TEST_ACCOUNT_CODE.length >= 24);
+  const authEnabled = Boolean(pool && jwtReady && twilioReady && ownerPhoneReady);
   const requireAuth = process.env.REQUIRE_AUTH === 'true';
   const requestWindows = new Map();
 
@@ -104,10 +106,10 @@ function createAuth({ app, io }) {
 
   app.get('/api/auth/config', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ enabled: authEnabled, smsEnabled: Boolean(pool && jwtSecret && twilioReady), testLoginEnabled });
+    res.json({ enabled: authEnabled, smsEnabled: authEnabled, testLoginEnabled });
   });
   app.post('/api/auth/request-code', async (req, res) => {
-    if (!pool || !jwtSecret || !twilioReady) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
+    if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
     const phone = normalizePhone(req.body && req.body.phone);
     if (!/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({ error: 'Введите номер в международном формате, например +79990000000.' });
     if (!allowRequest(req.ip + ':' + phone, 3, 600000)) return res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
