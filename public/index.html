@@ -2156,6 +2156,8 @@
     // WEBRTC: стабильная передача аудио/видео между участниками
     let peerConnections = {};
     let localStream = null;
+    // Запоминаем именно фронтальную/основную камеру, не перебирая дополнительные модули телефона.
+    let callCameraFacingMode = null;
     let screenStream = null;
     let incomingOfferData = null;
     let rtcIceServers = [
@@ -2239,18 +2241,22 @@
 
       const oldTrack = localStream.getVideoTracks()[0] || null;
       const currentSettings = oldTrack?.getSettings?.() || {};
-      const oldDeviceId = currentSettings.deviceId || null;
-      const nextFacing = currentSettings.facingMode === 'environment' ? 'user' : 'environment';
+      const label = (oldTrack?.label || '').toLowerCase();
+      const labelFacing = /front|user|селфи|передн/.test(label)
+        ? 'user'
+        : /back|rear|environment|задн|основн/.test(label)
+          ? 'environment'
+          : null;
+      const currentFacing = currentSettings.facingMode || callCameraFacingMode || labelFacing || 'user';
+      const nextFacing = currentFacing === 'environment' ? 'user' : 'environment';
       let nextStream = null;
       let oldTrackWasStopped = false;
 
       const restorePreviousCamera = async () => {
-        if (!oldTrackWasStopped || !oldTrack) return;
-        const restoreConstraints = oldDeviceId
-          ? { deviceId: { exact: oldDeviceId } }
-          : { facingMode: { ideal: currentSettings.facingMode || 'user' } };
+        if (!oldTrackWasStopped) return;
         const restoredStream = await navigator.mediaDevices.getUserMedia({
-          video: restoreConstraints, audio: false
+          video: { facingMode: { exact: currentFacing } },
+          audio: false
         });
         const restoredTrack = restoredStream.getVideoTracks()[0];
         if (!restoredTrack) {
@@ -2260,39 +2266,34 @@
         await replaceOutgoingVideoTrack(restoredTrack);
         if (oldTrack && localStream.getTracks().includes(oldTrack)) localStream.removeTrack(oldTrack);
         localStream.addTrack(restoredTrack);
+        callCameraFacingMode = currentFacing;
         setLocalPreview(localStream);
       };
 
       try {
-        const devices = (await navigator.mediaDevices.enumerateDevices())
-          .filter(device => device.kind === 'videoinput');
-        const currentIndex = devices.findIndex(device => device.deviceId === oldDeviceId);
-        const nextDevice = devices.length > 1
-          ? devices[(currentIndex >= 0 ? currentIndex + 1 : 0) % devices.length]
-          : null;
-        const preferredConstraints = nextDevice
-          ? { deviceId: { exact: nextDevice.deviceId } }
-          : { facingMode: { ideal: nextFacing } };
+        // Используем только логическую переднюю/заднюю камеру.
+        // enumerateDevices() может вернуть дополнительные объективы, включая монохромные сенсоры.
+        const cameraConstraints = { facingMode: { exact: nextFacing } };
 
         try {
-          // Сначала пробуем открыть новую камеру, не прерывая текущую.
+          // Сначала пробуем открыть целевую камеру, не прерывая текущую.
           nextStream = await navigator.mediaDevices.getUserMedia({
-            video: preferredConstraints, audio: false
+            video: cameraConstraints, audio: false
           });
         } catch (firstError) {
-          // На некоторых телефонах одновременно может работать только одна камера.
+          // На части Android-устройств одновременно активна только одна камера.
           if (!oldTrack || ['NotAllowedError', 'SecurityError'].includes(firstError.name)) throw firstError;
-          console.warn('Новая камера не открылась при активной старой; пробую после освобождения старой:', firstError);
+          console.warn('Целевая камера не открылась при активной старой; освобождаю старую и повторяю:', firstError);
           oldTrack.stop();
           oldTrackWasStopped = true;
-          await new Promise(resolve => setTimeout(resolve, 250));
+          await new Promise(resolve => setTimeout(resolve, 300));
           try {
             nextStream = await navigator.mediaDevices.getUserMedia({
-              video: preferredConstraints, audio: false
+              video: cameraConstraints, audio: false
             });
           } catch (retryError) {
-            console.warn('Не удалось открыть новую камеру и после освобождения старой:', retryError);
-            throw new Error('Телефон не разрешил переключить камеру. Сейчас попробую восстановить предыдущую.');
+            console.warn('Не удалось открыть целевую камеру после освобождения старой:', retryError);
+            throw new Error('Не удалось запустить выбранную камеру. Пробую восстановить предыдущую.');
           }
         }
 
@@ -2303,8 +2304,9 @@
         if (oldTrack && localStream.getTracks().includes(oldTrack)) localStream.removeTrack(oldTrack);
         localStream.addTrack(nextTrack);
         nextStream.getAudioTracks().forEach(track => track.stop());
+        callCameraFacingMode = nextFacing;
         setLocalPreview(localStream);
-        nextStream = null; // Новая видеодорожка теперь принадлежит localStream.
+        nextStream = null;
       } catch (error) {
         nextStream?.getTracks().forEach(track => track.stop());
         if (oldTrackWasStopped) {
@@ -2321,7 +2323,7 @@
       }
     });
 
-    shareScreenBtn.addEventListener('click', async () => {
+        shareScreenBtn.addEventListener('click', async () => {
       if (!window.isSecureContext) {
         return alert('Для демонстрации экрана откройте ХРАМ через защищённое HTTPS-соединение.');
       }
