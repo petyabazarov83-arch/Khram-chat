@@ -2233,44 +2233,91 @@
 
     document.getElementById('switch-cam-btn').addEventListener('click', async () => {
       if (!localStream) return;
-      const oldTrack = localStream.getVideoTracks()[0];
+      const button = document.getElementById('switch-cam-btn');
+      if (button.disabled) return;
+      button.disabled = true;
+
+      const oldTrack = localStream.getVideoTracks()[0] || null;
       const currentSettings = oldTrack?.getSettings?.() || {};
+      const oldDeviceId = currentSettings.deviceId || null;
       const nextFacing = currentSettings.facingMode === 'environment' ? 'user' : 'environment';
       let nextStream = null;
+      let oldTrackWasStopped = false;
+
+      const restorePreviousCamera = async () => {
+        if (!oldTrackWasStopped || !oldTrack) return;
+        const restoreConstraints = oldDeviceId
+          ? { deviceId: { exact: oldDeviceId } }
+          : { facingMode: { ideal: currentSettings.facingMode || 'user' } };
+        const restoredStream = await navigator.mediaDevices.getUserMedia({
+          video: restoreConstraints, audio: false
+        });
+        const restoredTrack = restoredStream.getVideoTracks()[0];
+        if (!restoredTrack) {
+          restoredStream.getTracks().forEach(track => track.stop());
+          throw new Error('Не удалось восстановить предыдущую камеру.');
+        }
+        await replaceOutgoingVideoTrack(restoredTrack);
+        if (oldTrack && localStream.getTracks().includes(oldTrack)) localStream.removeTrack(oldTrack);
+        localStream.addTrack(restoredTrack);
+        setLocalPreview(localStream);
+      };
+
       try {
         const devices = (await navigator.mediaDevices.enumerateDevices())
           .filter(device => device.kind === 'videoinput');
-        const currentId = currentSettings.deviceId;
-        const currentIndex = devices.findIndex(device => device.deviceId === currentId);
-        if (devices.length > 1) {
-          const nextDevice = devices[(currentIndex + 1 + devices.length) % devices.length];
+        const currentIndex = devices.findIndex(device => device.deviceId === oldDeviceId);
+        const nextDevice = devices.length > 1
+          ? devices[(currentIndex >= 0 ? currentIndex + 1 : 0) % devices.length]
+          : null;
+        const preferredConstraints = nextDevice
+          ? { deviceId: { exact: nextDevice.deviceId } }
+          : { facingMode: { ideal: nextFacing } };
+
+        try {
+          // Сначала пробуем открыть новую камеру, не прерывая текущую.
+          nextStream = await navigator.mediaDevices.getUserMedia({
+            video: preferredConstraints, audio: false
+          });
+        } catch (firstError) {
+          // На некоторых телефонах одновременно может работать только одна камера.
+          if (!oldTrack || ['NotAllowedError', 'SecurityError'].includes(firstError.name)) throw firstError;
+          console.warn('Новая камера не открылась при активной старой; пробую после освобождения старой:', firstError);
+          oldTrack.stop();
+          oldTrackWasStopped = true;
+          await new Promise(resolve => setTimeout(resolve, 250));
           try {
             nextStream = await navigator.mediaDevices.getUserMedia({
-              video: { deviceId: { exact: nextDevice.deviceId } }, audio: false
+              video: preferredConstraints, audio: false
             });
-          } catch (deviceError) {
-            console.warn('Не удалось открыть выбранное устройство, пробую facingMode:', deviceError);
+          } catch (retryError) {
+            console.warn('Не удалось открыть новую камеру и после освобождения старой:', retryError);
+            throw new Error('Телефон не разрешил переключить камеру. Сейчас попробую восстановить предыдущую.');
           }
         }
-        if (!nextStream) {
-          nextStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: nextFacing } }, audio: false
-          });
-        }
+
         const nextTrack = nextStream.getVideoTracks()[0];
         if (!nextTrack) throw new Error('Браузер не вернул видеодорожку новой камеры.');
-        // Сначала переключаем отправителей и только потом освобождаем старую камеру.
         await replaceOutgoingVideoTrack(nextTrack);
-        if (oldTrack) {
-          localStream.removeTrack(oldTrack);
-          oldTrack.stop();
-        }
+        if (oldTrack && !oldTrackWasStopped) oldTrack.stop();
+        if (oldTrack && localStream.getTracks().includes(oldTrack)) localStream.removeTrack(oldTrack);
         localStream.addTrack(nextTrack);
         nextStream.getAudioTracks().forEach(track => track.stop());
         setLocalPreview(localStream);
+        nextStream = null; // Новая видеодорожка теперь принадлежит localStream.
       } catch (error) {
         nextStream?.getTracks().forEach(track => track.stop());
-        alert('Не удалось переключить камеру. Предыдущая камера оставлена включённой: ' + (error.message || error));
+        if (oldTrackWasStopped) {
+          try {
+            await restorePreviousCamera();
+          } catch (restoreError) {
+            console.error('Не удалось восстановить предыдущую камеру:', restoreError);
+          }
+        }
+        console.warn('Не удалось переключить камеру звонка:', error);
+        alert('Не удалось переключить камеру. ' + (error.message || error));
+      } finally {
+        button.disabled = false;
       }
     });
 
