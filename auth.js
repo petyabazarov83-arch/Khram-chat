@@ -17,11 +17,11 @@ function createAuth({ app, io }) {
   }) : null;
   const jwtSecret = process.env.AUTH_JWT_SECRET;
   const adminPhone = normalizePhone(process.env.ADMIN_PHONE);
-  const twilioReady = Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
+  const smsAeroReady = Boolean(process.env.SMSAERO_EMAIL && process.env.SMSAERO_API_KEY && process.env.SMSAERO_SIGN);
   const jwtReady = typeof jwtSecret === 'string' && Buffer.byteLength(jwtSecret) >= 32;
   const ownerPhoneReady = /^\+[1-9]\d{7,14}$/.test(adminPhone);
   const testLoginEnabled = Boolean(pool && jwtReady && typeof process.env.TEST_ACCOUNT_CODE === 'string' && process.env.TEST_ACCOUNT_CODE.length >= 24);
-  const authEnabled = Boolean(pool && jwtReady && twilioReady && ownerPhoneReady);
+  const authEnabled = Boolean(pool && jwtReady && smsAeroReady && ownerPhoneReady);
   const sessionAuthEnabled = Boolean(pool && jwtReady && (authEnabled || testLoginEnabled));
   const requireAuth = process.env.REQUIRE_AUTH === 'true';
   const requestWindows = new Map();
@@ -31,7 +31,7 @@ function createAuth({ app, io }) {
       if (requireAuth) throw new Error('REQUIRE_AUTH включён, но DATABASE_URL не задан.');
       return;
     }
-    if (requireAuth && !authEnabled) throw new Error('Для обязательного входа настройте AUTH_JWT_SECRET, ADMIN_PHONE и Twilio Verify.');
+    if (requireAuth && !authEnabled) throw new Error('Для обязательного входа настройте AUTH_JWT_SECRET, ADMIN_PHONE и SMS Aero (SMSAERO_EMAIL, SMSAERO_API_KEY, SMSAERO_SIGN).');
     await pool.query(
       'CREATE TABLE IF NOT EXISTS users (' +
       'id BIGSERIAL PRIMARY KEY, uid TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, ' +
@@ -77,18 +77,22 @@ function createAuth({ app, io }) {
     res.set('Cache-Control', 'no-store');
     res.json({ token: signToken(row), user: publicUser(row) });
   }
-  async function twilioRequest(action, body) {
-    const sid = process.env.TWILIO_ACCOUNT_SID;
-    const auth = Buffer.from(sid + ':' + process.env.TWILIO_AUTH_TOKEN).toString('base64');
-    const url = 'https://verify.twilio.com/v2/Services/' + process.env.TWILIO_VERIFY_SERVICE_SID + '/' + action;
-    const response = await fetch(url, {
+  const pendingVerifications = new Map();
+
+  async function smsAeroRequest(endpoint, body) {
+    const credentials = Buffer.from(process.env.SMSAERO_EMAIL + ':' + process.env.SMSAERO_API_KEY).toString('base64');
+    const response = await fetch('https://gate.smsaero.ru/v2/' + endpoint, {
       method: 'POST',
-      headers: { Authorization: 'Basic ' + auth, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(body)
+      headers: {
+        Authorization: 'Basic ' + credentials,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify(body)
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const error = new Error(data.message || 'SMS-провайдер отклонил запрос.');
+    if (!response.ok || data.success !== true) {
+      const error = new Error(data.message || 'SMS-провайдер не принял запрос.');
       error.status = response.status === 429 ? 429 : 502;
       throw error;
     }
@@ -112,22 +116,49 @@ function createAuth({ app, io }) {
   app.post('/api/auth/request-code', async (req, res) => {
     if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
     const phone = normalizePhone(req.body && req.body.phone);
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({ error: 'Введите номер в международном формате, например +79990000000.' });
+    if (!/^\\+[1-9]\\d{7,14}$/.test(phone)) return res.status(400).json({ error: 'Введите номер в международном формате, например +79990000000.' });
     if (!allowRequest(req.ip + ':' + phone, 3, 600000)) return res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
     try {
-      await twilioRequest('Verifications', { To: phone, Channel: 'sms' });
-      res.json({ ok: true, message: 'SMS-код отправлен.' });
-    } catch (error) { res.status(error.status || 502).json({ error: error.message }); }
+      const result = await smsAeroRequest('mobile-id/send', {
+        number: phone.replace(/^\\+/, ''),
+        sign: process.env.SMSAERO_SIGN
+      });
+      const providerId = result.data && result.data.id;
+      if (providerId === undefined || providerId === null) throw new Error('SMS-провайдер не вернул идентификатор проверки.');
+      const requestId = crypto.randomUUID();
+      pendingVerifications.set(requestId, { providerId, phone, createdAt: Date.now() });
+      for (const [id, item] of pendingVerifications) {
+        if (Date.now() - item.createdAt > 180000) pendingVerifications.delete(id);
+      }
+      res.set('Cache-Control', 'no-store');
+      res.json({ ok: true, requestId, message: 'Запрос на SMS-подтверждение создан. Введите код, когда получите сообщение.' });
+    } catch (error) {
+      console.error('Ошибка отправки SMS:', error.message);
+      res.status(error.status || 502).json({ error: 'Не удалось отправить SMS-код. Проверьте настройки SMS Aero.' });
+    }
   });
   app.post('/api/auth/verify-code', async (req, res) => {
     if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
-    const phone = normalizePhone(req.body && req.body.phone);
+    const requestId = String(req.body && req.body.requestId || '');
     const code = String(req.body && req.body.code || '').trim();
-    if (!/^\+[1-9]\d{7,14}$/.test(phone) || !/^\d{4,10}$/.test(code)) return res.status(400).json({ error: 'Проверьте номер и SMS-код.' });
-    if (!allowRequest(req.ip + ':' + phone + ':verify', 8, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
+    const pending = pendingVerifications.get(requestId);
+    if (!pending || Date.now() - pending.createdAt > 180000) {
+      pendingVerifications.delete(requestId);
+      return res.status(400).json({ error: 'Запрос подтверждения истёк. Запросите новый SMS-код.' });
+    }
+    if (!/^\\d{4,10}$/.test(code)) return res.status(400).json({ error: 'Введите код из SMS.' });
+    if (!allowRequest(req.ip + ':' + requestId + ':verify', 8, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
     try {
-      const verification = await twilioRequest('VerificationCheck', { To: phone, Code: code });
-      if (verification.status !== 'approved') return res.status(401).json({ error: 'Неверный или просроченный код.' });
+      const verification = await smsAeroRequest('mobile-id/verify', {
+        id: pending.providerId,
+        sign: process.env.SMSAERO_SIGN,
+        code
+      });
+      if (Number(verification.data && verification.data.status) !== 1) {
+        return res.status(401).json({ error: 'Код не подтверждён. Проверьте его или запросите новый.' });
+      }
+      pendingVerifications.delete(requestId);
+      const phone = pending.phone;
       const isOwnerNumber = adminPhone && phone === adminPhone;
       const found = await pool.query('SELECT * FROM users WHERE phone = $1', [phone]);
       let row = found.rows[0];
@@ -148,7 +179,7 @@ function createAuth({ app, io }) {
       await issueSession(res, row);
     } catch (error) {
       console.error('Ошибка проверки SMS:', error.message);
-      res.status(error.status || 500).json({ error: error.message || 'Не удалось проверить код.' });
+      res.status(error.status || 502).json({ error: 'Не удалось проверить SMS-код. Попробуйте ещё раз.' });
     }
   });
   app.post('/api/auth/test-login', async (req, res) => {
