@@ -28,7 +28,7 @@ function createChatStore(pool, objectStorage = null) {
       timestamp: typeof message.timestamp === 'string' ? message.timestamp.slice(0, 8) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
     if (payload.storageKey) {
-      if (!objectStorage || !/^uploads\\/[a-f0-9-]+[.a-z0-9]*$/i.test(payload.storageKey)) throw new Error('Файл не привязан к постоянному хранилищу.');
+      if (!objectStorage || !/^uploads\/[a-f0-9-]+[.a-z0-9]*$/i.test(payload.storageKey)) throw new Error('Файл не привязан к постоянному хранилищу.');
       payload.content = await objectStorage.signedUrl(payload.storageKey);
     }
     const result = await pool.query(
