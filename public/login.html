@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0b0e14"><title>Вход — ХРАМ</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#0b0e14;color:#e6edf3;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:100%;max-width:390px;padding:26px;background:#161b22;border:1px solid #30363d;border-radius:18px}h1{margin:0 0 8px;color:#f59e0b;letter-spacing:3px}p{color:#9ca3af;font-size:14px;line-height:1.5}
+label{display:block;margin:16px 0 6px;font-size:13px;color:#cbd5e1}input{width:100%;padding:13px;border-radius:9px;border:1px solid #3b4653;background:#0b0e14;color:#fff;font-size:16px}
+button{width:100%;padding:13px;margin-top:12px;border:0;border-radius:9px;background:#f59e0b;color:#17120a;font-weight:700;font-size:15px;cursor:pointer}button.secondary{background:#263241;color:#e6edf3}button:disabled{opacity:.55;cursor:wait}#status{min-height:40px;margin-top:12px;font-size:13px;color:#cbd5e1;white-space:pre-wrap}.hidden{display:none}
+</style></head><body><main><h1>ХРАМ</h1><p>Вход по номеру телефона. Код подтверждения отправляется SMS.</p>
+<section id="phone-step"><label for="phone">Номер телефона в международном формате</label><input id="phone" type="tel" autocomplete="tel" placeholder="+79990000000"><button id="send-code">Отправить SMS-код</button></section>
+<section id="code-step" class="hidden"><label for="code">Код из SMS</label><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Код подтверждения"><button id="verify-code">Подтвердить и войти</button><button id="back" class="secondary">Изменить номер</button></section>
+<section id="test-step" class="hidden"><p>Отдельный тестовый аккаунт для проверки ХРАМ на разных устройствах.</p><label for="test-code">Код доступа тестового аккаунта</label><input id="test-code" type="password" autocomplete="current-password"><button id="test-login" class="secondary">Войти в тестовый аккаунт</button></section>
+<div id="status" role="status" aria-live="polite"></div></main>
+<script>
+const $=id=>document.getElementById(id);let currentPhone='';const status=m=>$('status').textContent=m;
+async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Не удалось выполнить запрос.');return d;}
+function enter(data){localStorage.setItem('khram_token',data.token);localStorage.setItem('khram_uid',data.user.uid);localStorage.setItem('khram_username',data.user.username||'Путник');localStorage.setItem('khram_avatar',data.user.avatar||'');localStorage.setItem('khram_phone',data.user.phone||'');localStorage.setItem('khram_role',data.user.role||'user');location.replace('/');}
+$('send-code').onclick=async()=>{currentPhone=$('phone').value.trim();$('send-code').disabled=true;try{const d=await post('/api/auth/request-code',{phone:currentPhone});$('phone-step').classList.add('hidden');$('code-step').classList.remove('hidden');status(d.message||'SMS-код отправлен.');$('code').focus();}catch(e){status(e.message);}finally{$('send-code').disabled=false;}};
+$('verify-code').onclick=async()=>{$('verify-code').disabled=true;try{enter(await post('/api/auth/verify-code',{phone:currentPhone,code:$('code').value.trim()}));}catch(e){status(e.message);}finally{$('verify-code').disabled=false;}};
+$('back').onclick=()=>{$('code-step').classList.add('hidden');$('phone-step').classList.remove('hidden');status('');};
+$('test-login').onclick=async()=>{$('test-login').disabled=true;try{enter(await post('/api/auth/test-login',{code:$('test-code').value}));}catch(e){status(e.message);}finally{$('test-login').disabled=false;}};
+fetch('/api/auth/config',{cache:'no-store'}).then(r=>r.json()).then(c=>{if(!c.enabled){status('Вход ещё не активирован. Серверу нужны база данных, SMS-провайдер и секрет сессий.');$('send-code').disabled=true;}if(c.testLoginEnabled)$('test-step').classList.remove('hidden');}).catch(()=>status('Не удалось связаться с сервером.'));
+</script></body></html>
