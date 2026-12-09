@@ -115,7 +115,7 @@ io.on('connection', (socket) => {
     broadcastOnlineUsers();
   });
 
-  socket.on('chat message', (msg) => {
+  socket.on('chat message', async (msg) => {
     if (!msg || !msg.targetUid) return;
 
     if (!msg.id) {
@@ -139,7 +139,8 @@ io.on('connection', (socket) => {
     if (msg.targetUid === BOT_UID) {
       io.to(msg.senderUid).emit('chat message', msg);
 
-      setTimeout(() => {
+      try {
+        const answer = await generateBotResponse(msg.content, history.slice(-16));
         const botReply = {
           id: 'bot-msg-' + Date.now(),
           senderUid: BOT_UID,
@@ -147,13 +148,25 @@ io.on('connection', (socket) => {
           targetUid: msg.senderUid,
           isGroup: false,
           type: 'text',
-          content: generateBotResponse(msg.content),
+          content: answer,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         };
         history.push(botReply);
+        if (history.length > 500) history.shift();
         io.to(msg.senderUid).emit('chat message', botReply);
-      }, 500);
-
+      } catch (error) {
+        console.error('Ошибка ИИ-помощника:', error.message);
+        io.to(msg.senderUid).emit('chat message', {
+          id: 'bot-error-' + Date.now(),
+          senderUid: BOT_UID,
+          senderName: 'ИИ Помощник 🤖',
+          targetUid: msg.senderUid,
+          isGroup: false,
+          type: 'text',
+          content: 'Не удалось получить ответ от ИИ. Проверьте подключение и настройки сервера.',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        });
+      }
       return;
     }
 
@@ -338,11 +351,44 @@ io.on('connection', (socket) => {
   }
 });
 
-function generateBotResponse(text) {
-  const lower = (text || '').toLowerCase();
-  if (lower.includes('привет') || lower.includes('здравствуй')) return 'Приветствую! Чем могу помочь в мессенджере Храм?';
-  if (lower.includes('как дела')) return 'Всё отлично, работаю 24/7!';
-  return `Вы написали: "${text}". Я ИИ Помощник!`;
+async function generateBotResponse(userText, history = []) {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    return 'ИИ-модель пока не подключена. Администратору ХРАМа нужно добавить OPENAI_API_KEY в переменные окружения Render. После настройки помощник сможет отвечать на вопросы и учитывать контекст диалога.';
+  }
+  const messages = [{
+    role: 'system',
+    content: 'Ты — ИИ-помощник мессенджера ХРАМ. Отвечай на языке пользователя, дружелюбно, ясно и по делу. Учитывай предыдущие сообщения диалога. Если не знаешь ответа, честно скажи об этом и не выдумывай факты.'
+  }];
+  for (const item of history.slice(-14)) {
+    if (!item || item.type !== 'text' || typeof item.content !== 'string') continue;
+    messages.push({
+      role: item.senderUid === BOT_UID ? 'assistant' : 'user',
+      content: item.content.slice(0, 3000)
+    });
+  }
+  if (messages[messages.length - 1].role !== 'user') {
+    messages.push({ role: 'user', content: String(userText || '').slice(0, 4000) });
+  }
+  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + apiKey,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      messages,
+      temperature: 0.7,
+      max_tokens: 700
+    }),
+    signal: AbortSignal.timeout(25000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error?.message || 'HTTP ' + response.status);
+  const answer = data?.choices?.[0]?.message?.content;
+  if (typeof answer !== 'string' || !answer.trim()) throw new Error('ИИ вернул пустой ответ.');
+  return answer.trim().slice(0, 6000);
 }
 
 const PORT = process.env.PORT || 3000;
