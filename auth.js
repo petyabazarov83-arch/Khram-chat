@@ -264,14 +264,14 @@ function createAuth({ app, io }) {
     const avatar = String(req.body && req.body.avatar || '');
     const phone = normalizePhone(req.body && req.body.phone);
     const phoneSearchEnabled = Boolean(req.body && req.body.phoneSearchEnabled);
-    if (!/^[\p{L}\p{N}_.-]{3,24}$/u.test(username)) return res.status(400).json({ error: 'Логин: от 3 до 24 букв, цифр или символов _ . -.' });
+    if (username.length < 2 || username.length > 40) return res.status(400).json({ error: 'Имя профиля должно содержать от 2 до 40 символов.' });
     if (phone && !/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({ error: 'Введите номер в международном формате.' });
     if (phoneSearchEnabled && !phone) return res.status(400).json({ error: 'Укажите номер телефона, чтобы включить поиск.' });
     if (avatar.length > 250000 || (avatar && !/^data:image\/(png|jpeg|webp|gif);base64,/.test(avatar))) return res.status(400).json({ error: 'Недопустимый формат или размер аватара.' });
     try {
       const result = await pool.query(
-        'UPDATE users SET username=$1,username_norm=$2,avatar=$3,phone=$4,phone_search_enabled=$5,updated_at=NOW() WHERE uid=$6 RETURNING *',
-        [username, usernameNorm, avatar, phone || null, Boolean(phone && phoneSearchEnabled), req.authUser.uid]
+        'UPDATE users SET username=$1,avatar=$2,phone=$3,phone_search_enabled=$4,updated_at=NOW() WHERE uid=$5 RETURNING *',
+        [username, avatar, phone || null, Boolean(phone && phoneSearchEnabled), req.authUser.uid]
       );
       await pool.query('INSERT INTO auth_audit (actor_uid, action, target_uid, details) VALUES ($1,$2,$3,$4::jsonb)', [req.authUser.uid, 'profile_update', req.authUser.uid, JSON.stringify({ usernameChanged: true, avatarChanged: true, phoneChanged: true, phoneSearchEnabled })]);
       res.set('Cache-Control', 'no-store');
