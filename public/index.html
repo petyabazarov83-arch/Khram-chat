@@ -1376,6 +1376,7 @@
           }
 
           if (circleStream) circleStream.getTracks().forEach(t => t.stop());
+          canvasStream.getTracks().forEach(t => t.stop());
           document.getElementById('record-modal').classList.remove('active');
         };
 
@@ -1539,15 +1540,12 @@
           });
 
           const screenTrack = screenStream.getVideoTracks()[0];
+          if (!screenTrack) throw new Error('Браузер не вернул видеодорожку экрана.');
+          const senders = Object.values(peerConnections)
+            .flatMap(pc => pc.getSenders())
+            .filter(sender => sender.track && sender.track.kind === 'video');
+          await Promise.all(senders.map(sender => sender.replaceTrack(screenTrack)));
           localVideo.srcObject = screenStream;
-
-          Object.values(peerConnections).forEach(pc => {
-            const senders = pc.getSenders();
-            const videoSender = senders.find(s => s.track && s.track.kind === 'video');
-            if (videoSender) {
-              videoSender.replaceTrack(screenTrack);
-            }
-          });
 
           shareScreenBtn.textContent = '🖥 Стоп экран';
           shareScreenBtn.classList.add('danger');
@@ -1677,14 +1675,14 @@
     });
 
     socket.on('ice-candidate', async (data) => {
+      if (!data || !data.fromUid || !data.candidate) return;
       const pc = peerConnections[data.fromUid];
-      if (pc && data.candidate) {
-        if (pc.remoteDescription) {
-          await pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(() => {});
-        } else {
-          pendingIceCandidates[data.fromUid] = pendingIceCandidates[data.fromUid] || [];
-          pendingIceCandidates[data.fromUid].push(data.candidate);
-        }
+      if (pc && pc.remoteDescription) {
+        await pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(() => {});
+      } else {
+        // Candidate может прийти до того, как пользователь примет входящий звонок.
+        pendingIceCandidates[data.fromUid] = pendingIceCandidates[data.fromUid] || [];
+        pendingIceCandidates[data.fromUid].push(data.candidate);
       }
     });
 
