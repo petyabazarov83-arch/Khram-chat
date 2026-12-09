@@ -1008,8 +1008,13 @@
         </div>
 
         <div style="width:100%; max-width:320px;">
-          <label style="font-size:12px; color:var(--text-muted);">Ваш номер телефона:</label>
-          <input id="phone-input" class="input-field" placeholder="+7 999 000 00 00" />
+          <label style="font-size:12px; color:var(--text-muted);">Номер телефона для поиска (не подтверждён):</label>
+          <input id="phone-input" class="input-field" type="tel" placeholder="+79990000000" />
+          <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:12px;color:var(--text-muted);">
+            <input id="phone-search-enabled" type="checkbox" style="width:auto;margin-top:2px;flex:0 0 auto;">
+            Разрешить другим находить меня по этому номеру
+          </label>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:5px;">Без SMS номер не подтверждается. Указывайте только свой номер. Номер не показывается в результатах поиска.</div>
         </div>
 
         <button class="call-btn" id="save-profile-btn" style="width:100%; max-width:320px; justify-content:center;">Сохранить профиль</button>
@@ -1167,14 +1172,15 @@
       uid: localStorage.getItem('khram_uid') || ('khram-user-' + Math.random().toString(36).substring(2, 8)),
       username: localStorage.getItem('khram_username') || 'Путник',
       avatar: localStorage.getItem('khram_avatar') || '',
-      phone: localStorage.getItem('khram_phone') || ''
+      phone: localStorage.getItem('khram_phone') || '',
+      phoneSearchEnabled: localStorage.getItem('khram_phone_search_enabled') === 'true'
     };
     localStorage.setItem('khram_uid', myProfile.uid);
 
     document.getElementById('my-uid').textContent = myProfile.uid;
     document.getElementById('username-input').value = myProfile.username;
     document.getElementById('phone-input').value = myProfile.phone;
-    document.getElementById('phone-input').readOnly = true;
+    document.getElementById('phone-search-enabled').checked = Boolean(myProfile.phoneSearchEnabled);
 
     function updateMyAvatarDisplay() {
       if (myProfile.avatar) {
@@ -1194,7 +1200,12 @@
         const response = await fetch('/api/auth/profile', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-          body: JSON.stringify({ username, avatar: myProfile.avatar || '' })
+          body: JSON.stringify({
+            username,
+            avatar: myProfile.avatar || '',
+            phone: document.getElementById('phone-input').value.trim(),
+            phoneSearchEnabled: document.getElementById('phone-search-enabled').checked
+          })
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || !result.user) throw new Error(result.error || 'Не удалось сохранить профиль.');
@@ -1203,6 +1214,7 @@
         localStorage.setItem('khram_username', myProfile.username);
         localStorage.setItem('khram_avatar', myProfile.avatar || '');
         localStorage.setItem('khram_phone', myProfile.phone || '');
+        localStorage.setItem('khram_phone_search_enabled', String(Boolean(myProfile.phoneSearchEnabled)));
         localStorage.setItem('khram_role', myProfile.role || 'user');
         alert('Профиль сохранён.');
         location.reload();
@@ -1362,6 +1374,10 @@
         if (foundPhones.length > 0) socket.emit('sync-contacts', foundPhones);
       };
       reader.readAsText(file);
+    });
+
+    socket.on('phone-search-error', (data) => {
+      alert(data && data.error ? data.error : 'Не удалось выполнить поиск по номерам.');
     });
 
     socket.on('contacts-synced', (foundContacts) => {
