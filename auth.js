@@ -19,7 +19,7 @@ function createAuth({ app, io }) {
   const adminPhone = normalizePhone(process.env.ADMIN_PHONE);
   const twilioReady = Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
   const jwtReady = typeof jwtSecret === 'string' && Buffer.byteLength(jwtSecret) >= 32;
-  const ownerPhoneReady = /^\\+[1-9]\\d{7,14}$/.test(adminPhone);
+  const ownerPhoneReady = /^\+[1-9]\d{7,14}$/.test(adminPhone);
   const testLoginEnabled = Boolean(pool && jwtReady && typeof process.env.TEST_ACCOUNT_CODE === 'string' && process.env.TEST_ACCOUNT_CODE.length >= 24);
   const authEnabled = Boolean(pool && jwtReady && twilioReady && ownerPhoneReady);
   const requireAuth = process.env.REQUIRE_AUTH === 'true';
