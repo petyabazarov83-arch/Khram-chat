@@ -352,42 +352,59 @@ io.on('connection', (socket) => {
 });
 
 async function generateBotResponse(userText, history = []) {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return 'ИИ-модель пока не подключена. Администратору ХРАМа нужно добавить OPENAI_API_KEY в переменные окружения Render. После настройки помощник сможет отвечать на вопросы и учитывать контекст диалога.';
+    return 'ИИ-помощник Gemini пока не подключён. Добавьте GEMINI_API_KEY в переменные окружения Render и перезапустите сервис.';
   }
-  const messages = [{
-    role: 'system',
-    content: 'Ты — ИИ-помощник мессенджера ХРАМ. Отвечай на языке пользователя, дружелюбно, ясно и по делу. Учитывай предыдущие сообщения диалога. Если не знаешь ответа, честно скажи об этом и не выдумывай факты.'
-  }];
+
+  const conversation = [];
   for (const item of history.slice(-14)) {
     if (!item || item.type !== 'text' || typeof item.content !== 'string') continue;
-    messages.push({
-      role: item.senderUid === BOT_UID ? 'assistant' : 'user',
-      content: item.content.slice(0, 3000)
-    });
+    const role = item.senderUid === BOT_UID ? 'ИИ Помощник' : 'Пользователь';
+    conversation.push(role + ': ' + item.content.slice(0, 3000));
   }
-  if (messages[messages.length - 1].role !== 'user') {
-    messages.push({ role: 'user', content: String(userText || '').slice(0, 4000) });
+
+  if (!conversation.length || (history.length && history[history.length - 1].senderUid === BOT_UID)) {
+    conversation.push('Пользователь: ' + String(userText || '').slice(0, 4000));
   }
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+
+  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
     method: 'POST',
     headers: {
-      'Authorization': 'Bearer ' + apiKey,
+      'x-goog-api-key': apiKey,
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
-      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-      messages,
-      temperature: 0.7,
-      max_tokens: 700
+      model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+      store: false,
+      system_instruction: 'Ты — ИИ-помощник мессенджера ХРАМ. Отвечай на языке пользователя, дружелюбно, ясно и по делу. Учитывай предыдущие сообщения диалога. Если не знаешь ответа, честно скажи об этом и не выдумывай факты.',
+      input: conversation.join('\n\n'),
+      generation_config: {
+        thinking_level: 'low',
+        max_output_tokens: 700,
+        temperature: 0.7
+      }
     }),
-    signal: AbortSignal.timeout(25000)
+    signal: AbortSignal.timeout(45000)
   });
+
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data?.error?.message || 'HTTP ' + response.status);
-  const answer = data?.choices?.[0]?.message?.content;
-  if (typeof answer !== 'string' || !answer.trim()) throw new Error('ИИ вернул пустой ответ.');
+  if (!response.ok) {
+    const message = data?.error?.message || data?.message || ('HTTP ' + response.status);
+    throw new Error('Gemini API: ' + message);
+  }
+
+  const outputSteps = Array.isArray(data.steps)
+    ? data.steps.filter(step => step && step.type === 'model_output')
+    : [];
+  const answer = outputSteps
+    .flatMap(step => Array.isArray(step.content) ? step.content : [])
+    .filter(part => part && part.type === 'text' && typeof part.text === 'string')
+    .map(part => part.text)
+    .join('')
+    || (typeof data.output_text === 'string' ? data.output_text : '');
+
+  if (!answer.trim()) throw new Error('Gemini вернул пустой ответ.');
   return answer.trim().slice(0, 6000);
 }
 
