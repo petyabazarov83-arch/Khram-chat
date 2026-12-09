@@ -601,26 +601,64 @@
         flex: 0 0 auto;
       }
     }
+    /* Call view: large centered tiles, with room reserved for controls. */
+    #call-modal {
+      justify-content: flex-start;
+      gap: 8px;
+      overflow: hidden;
+      padding-left: max(10px, env(safe-area-inset-left));
+      padding-right: max(10px, env(safe-area-inset-right));
+    }
+    #call-user-info { flex: 0 0 auto; }
+    .video-grid {
+      flex: 1 1 0;
+      min-height: 0;
+      align-content: center;
+      justify-content: center;
+      grid-template-columns: repeat(auto-fit, minmax(min(42vw, 320px), 320px));
+      grid-auto-rows: min-content;
+      overflow: auto;
+    }
+    .video-card {
+      width: 100%; height: auto; min-width: 0; min-height: 0;
+      max-height: none; aspect-ratio: 1 / 1;
+    }
+    .video-card video { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .video-grid:has(.video-card:only-child) { grid-template-columns: minmax(0, min(76vw, 380px)); }
+    .video-card:fullscreen {
+      width: 100vw; height: 100dvh; max-height: none; aspect-ratio: auto; border-radius: 0;
+    }
+    .video-card:fullscreen video { object-fit: contain; background: #000; }
+    .call-controls {
+      flex: 0 0 auto; margin-top: 0;
+      padding-bottom: max(4px, env(safe-area-inset-bottom));
+    }
     @media (max-width: 767px) {
+      #call-modal { gap: 6px; padding-left: 8px; padding-right: 8px; }
+      #call-user-info { margin: 0 !important; }
       .video-grid {
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
-        grid-auto-rows: min-content;
-        align-content: start;
-        align-items: start;
+        grid-template-columns: repeat(auto-fit, minmax(min(44vw, 230px), 1fr));
+        gap: 9px; padding: 4px; align-content: center; justify-content: center;
       }
-      .video-card {
-        width: 100%;
-        height: auto;
-        min-width: 0;
-        min-height: 0;
-        max-height: none;
-        aspect-ratio: 1 / 1;
+      .video-grid:has(.video-card:only-child) { grid-template-columns: minmax(0, min(78vw, 330px)); }
+      .call-controls { gap: 6px; }
+      .call-controls .call-btn { min-height: 42px; }
+    }
+    /* Desktop chat: keep conversation and composer inside the viewport. */
+    @media (min-width: 768px) {
+      #app { height: 100dvh; min-height: 0; overflow: hidden; }
+      #chat-window-modal.active {
+        display: flex !important; flex-direction: column; min-height: 0;
+        max-height: 100dvh; overflow: hidden;
       }
-      .video-card video {
-        display: block;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
+      #chat-header { flex: 0 0 auto; }
+      #messages {
+        flex: 1 1 0; min-height: 0; overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+      #controls {
+        position: relative; flex: 0 0 auto; width: 100%;
+        padding-bottom: max(8px, env(safe-area-inset-bottom));
       }
     }
 
@@ -1599,6 +1637,8 @@
     let mediaRecorderCircle = null;
     let circleChunks = [];
     let circleStream = null;
+    let circleAudioTrack = null;
+    let circleRecordingStream = null;
     let circleTimerInterval = null;
     let circleSeconds = 0;
     let circleVideoDevices = [];
@@ -1628,30 +1668,36 @@
       return devices.filter(d => d.kind === 'videoinput');
     }
 
-    async function startCircleCameraStream(deviceId = null) {
-      if (circleStream) {
-        circleStream.getTracks().forEach(t => t.stop());
-        await new Promise(r => setTimeout(r, 150));
-      }
-
-      let videoConstraints = deviceId 
-        ? { deviceId: { exact: deviceId } } 
-        : { facingMode: { ideal: 'user' } };
-      
+    async function startCircleCameraStream(deviceId = null, switching = false) {
+      const videoConstraints = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'user' } };
+      let nextStream;
       try {
-        circleStream = await navigator.mediaDevices.getUserMedia({ 
-          video: videoConstraints, 
-          audio: true 
-        });
-      } catch (err) {
-        circleStream = await navigator.mediaDevices.getUserMedia({ 
-          video: true, 
-          audio: true 
+        nextStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: !switching });
+      } catch (firstError) {
+        nextStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: !switching });
+      }
+      const nextVideoTrack = nextStream.getVideoTracks()[0];
+      if (!nextVideoTrack) {
+        nextStream.getTracks().forEach(track => track.stop());
+        throw new Error('Камера не вернула видеопоток.');
+      }
+      const previousStream = circleStream;
+      circleStream = nextStream;
+      if (!switching) circleAudioTrack = nextStream.getAudioTracks()[0] || null;
+      circleHiddenVideo.srcObject = nextStream;
+      try {
+        await circleHiddenVideo.play();
+      } catch (error) {
+        circleStream = previousStream;
+        nextStream.getTracks().forEach(track => track.stop());
+        throw error;
+      }
+      if (previousStream) {
+        previousStream.getTracks().forEach(track => {
+          if (track !== circleAudioTrack) track.stop();
         });
       }
-
-      circleHiddenVideo.srcObject = circleStream;
-      await circleHiddenVideo.play().catch(() => {});
+      return nextStream;
     }
 
     document.getElementById('record-circle-btn').addEventListener('click', async () => {
@@ -1663,9 +1709,13 @@
         currentCircleDeviceIndex = 0;
         await startCircleCameraStream(circleVideoDevices[0]?.deviceId);
         drawCircleToCanvas();
-        // Записываем исходный поток камеры: это надёжнее на мобильных Safari,
-        // где canvas.captureStream и WebM могут отсутствовать.
-        mediaRecorderCircle = createCompatibleRecorder(circleStream, 'video');
+        if (typeof circleCanvas.captureStream !== 'function') {
+          throw new Error('Браузер не поддерживает запись видеокружка с переключением камеры. Обновите браузер.');
+        }
+        // Постоянный canvas-поток позволяет менять камеру, не останавливая запись.
+        circleRecordingStream = circleCanvas.captureStream(24);
+        if (circleAudioTrack) circleRecordingStream.addTrack(circleAudioTrack);
+        mediaRecorderCircle = createCompatibleRecorder(circleRecordingStream, 'video');
         circleChunks = [];
         document.getElementById('record-modal').classList.add('active');
         mediaRecorderCircle.ondataavailable = event => {
@@ -1700,7 +1750,12 @@
             alert('Не удалось отправить видеокружок: ' + (error.message || error));
           } finally {
             if (circleStream) circleStream.getTracks().forEach(track => track.stop());
+            if (circleAudioTrack && circleAudioTrack.readyState !== 'ended') circleAudioTrack.stop();
+            if (circleRecordingStream) circleRecordingStream.getTracks().forEach(track => track.stop());
             circleStream = null;
+            circleAudioTrack = null;
+            circleRecordingStream = null;
+            circleHiddenVideo.srcObject = null;
             document.getElementById('record-modal').classList.remove('active');
             mediaRecorderCircle = null;
           }
@@ -1721,15 +1776,30 @@
     });
 
     document.getElementById('switch-circle-cam-btn').addEventListener('click', async () => {
-      if (circleVideoDevices.length < 2) {
+      const button = document.getElementById('switch-circle-cam-btn');
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
         circleVideoDevices = await getCameraDevices();
-        if (circleVideoDevices.length < 2) return alert('На устройстве найдена только одна камера.');
+        if (circleVideoDevices.length < 2) {
+          alert('На устройстве найдена только одна доступная камера.');
+          return;
+        }
+        const activeId = circleStream?.getVideoTracks()[0]?.getSettings()?.deviceId;
+        const activeIndex = circleVideoDevices.findIndex(device => device.deviceId === activeId);
+        currentCircleDeviceIndex = ((activeIndex >= 0 ? activeIndex : currentCircleDeviceIndex) + 1) % circleVideoDevices.length;
+        await startCircleCameraStream(circleVideoDevices[currentCircleDeviceIndex].deviceId, true);
+      } catch (error) {
+        console.warn('Не удалось переключить камеру видеокружка:', error);
+        const reason = error.name === 'NotReadableError'
+          ? 'Камера занята другим приложением или браузер не смог запустить видеоустройство.'
+          : error.name === 'NotAllowedError'
+            ? 'Браузеру запрещён доступ к камере.'
+            : (error.message || 'Неизвестная ошибка камеры.');
+        alert('Не удалось переключить камеру. Запись продолжается с предыдущей камеры. ' + reason);
+      } finally {
+        button.disabled = false;
       }
-
-      currentCircleDeviceIndex = (currentCircleDeviceIndex + 1) % circleVideoDevices.length;
-      const nextDeviceId = circleVideoDevices[currentCircleDeviceIndex].deviceId;
-
-      await startCircleCameraStream(nextDeviceId);
     });
 
     document.getElementById('cancel-record-btn').addEventListener('click', () => {
@@ -1740,6 +1810,12 @@
         mediaRecorderCircle.stop();
       }
       if (circleStream) circleStream.getTracks().forEach(t => t.stop());
+      if (circleAudioTrack && circleAudioTrack.readyState !== 'ended') circleAudioTrack.stop();
+      if (circleRecordingStream) circleRecordingStream.getTracks().forEach(t => t.stop());
+      circleStream = null;
+      circleAudioTrack = null;
+      circleRecordingStream = null;
+      circleHiddenVideo.srcObject = null;
       document.getElementById('record-modal').classList.remove('active');
     });
 
@@ -1883,7 +1959,11 @@
         let capturedStream = null;
         try {
           capturedStream = await navigator.mediaDevices.getDisplayMedia({
-            video: { frameRate: { ideal: 15, max: 30 } },
+            video: {
+              frameRate: { ideal: 15, max: 30 },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 }
+            },
             audio: false
           });
           const screenTrack = capturedStream.getVideoTracks()[0];
@@ -2118,7 +2198,14 @@
       }
       const video = card.querySelector('video');
       if (video && video.srcObject !== stream) video.srcObject = stream;
-      if (video) video.play().catch(error => console.warn('Автовоспроизведение удалённого потока заблокировано:', error));
+      if (video) {
+        video.play().catch(error => console.warn('Автовоспроизведение удалённого потока заблокировано:', error));
+        video.title = 'Дважды нажмите, чтобы развернуть видео или демонстрацию экрана';
+        video.addEventListener('dblclick', () => {
+          if (document.fullscreenElement) document.exitFullscreen?.();
+          else card.requestFullscreen?.().catch(() => {});
+        });
+      }
     }
 
     function removeRemoteVideo(remoteUid) {
