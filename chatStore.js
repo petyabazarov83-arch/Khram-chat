@@ -72,7 +72,7 @@ function createChatStore(pool) {
       if (!membership.rowCount) return null;
     }
     const result = await pool.query(
-      "UPDATE messages SET payload=jsonb_set(payload, '{content}', to_jsonb($1::text), true) || '{\\"edited\\":true}'::jsonb, edited_at=NOW() WHERE id=$2 AND chat_id=$3 AND sender_uid=$4 RETURNING id",
+      "UPDATE messages SET payload=jsonb_set(payload, '{content}', to_jsonb($1::text), true) || jsonb_build_object('edited', true), edited_at=NOW() WHERE id=$2 AND chat_id=$3 AND sender_uid=$4 RETURNING id",
       [data.newContent, data.msgId, chatId, actor.uid]
     );
     return result.rowCount > 0 ? chatId : null;
