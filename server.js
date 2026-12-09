@@ -26,7 +26,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage: storage,
-  limits: { fileSize: 500 * 1024 * 1024 } // Лимит 500 МБ
+  limits: { fileSize: 50 * 1024 * 1024 } // Лимит 50 МБ для стабильной загрузки с мобильных устройств
 });
 
 app.use(express.json({ limit: '500mb' }));
@@ -59,12 +59,27 @@ app.get('/api/ice-config', (req, res) => {
 });
 
 // Маршрут для загрузки тяжелых файлов, фото и кружочков
-app.post('/upload', upload.single('file'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'Файл не загружен' });
-  }
-  const fileUrl = '/uploads/' + req.file.filename;
-  res.json({ url: fileUrl, fileName: req.file.originalname, fileType: req.file.mimetype });
+app.post('/upload', (req, res) => {
+  upload.single('file')(req, res, (error) => {
+    if (error) {
+      const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      return res.status(status).json({
+        error: error.code === 'LIMIT_FILE_SIZE'
+          ? 'Файл слишком большой. Максимальный размер — 50 МБ.'
+          : 'Не удалось принять файл.'
+      });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Файл не был выбран или не загрузился.' });
+    }
+    const fileUrl = '/uploads/' + encodeURIComponent(req.file.filename);
+    res.json({
+      url: fileUrl,
+      fileName: req.file.originalname,
+      fileType: req.file.mimetype || 'application/octet-stream',
+      fileSize: req.file.size
+    });
+  });
 });
 
 const io = new Server(server, {
