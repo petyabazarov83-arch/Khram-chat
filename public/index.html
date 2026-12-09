@@ -1670,19 +1670,46 @@
 
     async function startCircleCameraStream(deviceId = null, switching = false) {
       const videoConstraints = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'user' } };
+      const previousStream = circleStream;
+      const previousVideoTrack = previousStream?.getVideoTracks()[0] || null;
+      const previousDeviceId = previousVideoTrack?.getSettings?.().deviceId || null;
       let nextStream;
+
       try {
         nextStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: !switching });
       } catch (firstError) {
-        if (deviceId) throw firstError;
-        nextStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: !switching });
+        if (!switching || !previousVideoTrack) {
+          if (deviceId) throw firstError;
+          nextStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: !switching });
+        } else {
+          // Some phones allow only one active camera. Release its video track,
+          // then retry the requested camera while the canvas recorder keeps running.
+          previousVideoTrack.stop();
+          await new Promise(resolve => setTimeout(resolve, 180));
+          try {
+            nextStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+          } catch (switchError) {
+            try {
+              const restoreVideo = previousDeviceId
+                ? { deviceId: { exact: previousDeviceId } }
+                : { facingMode: { ideal: 'user' } };
+              const restoredStream = await navigator.mediaDevices.getUserMedia({ video: restoreVideo, audio: false });
+              circleStream = restoredStream;
+              circleHiddenVideo.srcObject = restoredStream;
+              await circleHiddenVideo.play();
+            } catch (restoreError) {
+              throw new Error('Не удалось включить новую камеру, и телефон не смог восстановить предыдущую. Закройте другие приложения, использующие камеру, и попробуйте ещё раз.');
+            }
+            throw new Error('Телефон не смог запустить выбранную камеру. Предыдущая камера восстановлена, запись продолжается.');
+          }
+        }
       }
+
       const nextVideoTrack = nextStream.getVideoTracks()[0];
       if (!nextVideoTrack) {
         nextStream.getTracks().forEach(track => track.stop());
         throw new Error('Камера не вернула видеопоток.');
       }
-      const previousStream = circleStream;
       circleStream = nextStream;
       if (!switching) circleAudioTrack = nextStream.getAudioTracks()[0] || null;
       circleHiddenVideo.srcObject = nextStream;
