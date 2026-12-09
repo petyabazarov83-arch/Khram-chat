@@ -200,7 +200,7 @@ function createAuth({ app, io }) {
   });
 
   io.use(async (socket, next) => {
-    if (!sessionAuthEnabled) return requireAuth ? next(new Error('AUTH_NOT_CONFIGURED')) : next();
+    if (!sessionAuthEnabled) return next(new Error('AUTH_NOT_CONFIGURED'));
     const payload = verifyToken(socket.handshake.auth && socket.handshake.auth.token);
     if (!payload) return next(new Error('AUTH_REQUIRED'));
     try {
