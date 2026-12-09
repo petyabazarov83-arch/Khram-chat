@@ -32,7 +32,31 @@ const upload = multer({
 app.use(express.json({ limit: '500mb' }));
 app.use(express.urlencoded({ limit: '500mb', extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
+
 app.use('/uploads', express.static(uploadDir));
+
+// ICE-конфигурация для WebRTC. TURN подключается через переменные окружения Render.
+app.get('/api/ice-config', (req, res) => {
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ];
+  const turnUrls = String(process.env.TURN_URLS || process.env.TURN_URL || '')
+    .split(',')
+    .map(value => value.trim())
+    .filter(Boolean);
+  const turnUsername = process.env.TURN_USERNAME;
+  const turnCredential = process.env.TURN_CREDENTIAL;
+  if (turnUrls.length && turnUsername && turnCredential) {
+    iceServers.push({
+      urls: turnUrls,
+      username: turnUsername,
+      credential: turnCredential
+    });
+  }
+  res.set('Cache-Control', 'no-store');
+  res.json({ iceServers, turnConfigured: turnUrls.length > 0 && !!turnUsername && !!turnCredential });
+});
 
 // Маршрут для загрузки тяжелых файлов, фото и кружочков
 app.post('/upload', upload.single('file'), (req, res) => {
