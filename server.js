@@ -278,7 +278,7 @@ io.on('connection', (socket) => {
   socket.on('sync-contacts', async (phones) => {
     if (!socket.authUser || !Array.isArray(phones)) return;
     try {
-      const matchedContacts = await auth.findContactsByPhones(socket.authUser, phones);
+      const matchedContacts = await auth.findContactsByPhones(socket.authUser, phones, socket.handshake.address);
       socket.emit('contacts-synced', matchedContacts);
     } catch (error) {
       socket.emit('phone-search-error', { error: error.message || 'Не удалось выполнить поиск по номерам.' });
