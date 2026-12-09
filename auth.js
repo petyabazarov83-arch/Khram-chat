@@ -260,7 +260,6 @@ function createAuth({ app, io }) {
 
   app.patch('/api/auth/profile', httpAuth, async (req, res) => {
     const username = String(req.body && req.body.username || '').trim();
-    const usernameNorm = normalizeUsername(username);
     const avatar = String(req.body && req.body.avatar || '');
     const phone = normalizePhone(req.body && req.body.phone);
     const phoneSearchEnabled = Boolean(req.body && req.body.phoneSearchEnabled);
@@ -287,7 +286,7 @@ function createAuth({ app, io }) {
     if (!allowRequest('phone-search:' + actor.uid, 10, 60000) || !allowRequest('phone-search-ip:' + String(sourceIp), 30, 60000)) {
       throw new Error('Слишком много поисковых запросов. Подождите минуту.');
     }
-    const normalized = Array.from(new Set(phones.map(normalizePhone).filter(phone => /^\+[1-9]\d{7,14}$/.test(phone)))).slice(0, 200);
+    const normalized = Array.from(new Set(phones.slice(0, 500).map(normalizePhone).filter(phone => /^\+[1-9]\d{7,14}$/.test(phone)))).slice(0, 200);
     if (!normalized.length) return [];
     const result = await pool.query(
       'SELECT uid,username,avatar FROM users WHERE phone = ANY($1::text[]) AND phone_search_enabled = true AND uid <> $2 LIMIT 200',
