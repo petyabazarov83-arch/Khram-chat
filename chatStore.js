@@ -60,8 +60,8 @@ function createChatStore(pool) {
       const hidden = await pool.query('SELECT 1 FROM hidden_chats WHERE user_uid=$1 AND chat_id=$2', [actor.uid, chatId]);
       if (hidden.rowCount) return [];
     }
-    const result = await pool.query('SELECT payload FROM messages WHERE chat_id=$1 ORDER BY created_at ASC LIMIT 500', [chatId]);
-    return result.rows.map(row => row.payload);
+    const result = await pool.query('SELECT payload FROM messages WHERE chat_id=$1 ORDER BY created_at DESC LIMIT 500', [chatId]);
+    return result.rows.reverse().map(row => row.payload);
   }
 
   async function editMessage(actor, data) {
