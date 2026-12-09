@@ -60,7 +60,7 @@ app.get('/api/ice-config', (req, res) => {
 });
 
 // Маршрут для загрузки тяжелых файлов, фото и кружочков
-app.post('/upload', (req, res) => {
+app.post('/upload', (req, res) => auth.httpAuth(req, res, () => {
   upload.single('file')(req, res, (error) => {
     if (error) {
       const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
@@ -81,7 +81,7 @@ app.post('/upload', (req, res) => {
       fileSize: req.file.size
     });
   });
-});
+}));
 
 const io = new Server(server, {
   maxHttpBufferSize: 5e8, // 500 MB
