@@ -194,6 +194,7 @@ function createAuth({ app, io }) {
     if (avatar.length > 250000 || (avatar && !/^data:image\/(png|jpeg|webp|gif);base64,/.test(avatar))) return res.status(400).json({ error: 'Недопустимый формат или размер аватара.' });
     try {
       const result = await pool.query('UPDATE users SET username=$1, avatar=$2, updated_at=NOW() WHERE uid=$3 RETURNING *', [username, avatar, req.authUser.uid]);
+      await pool.query('INSERT INTO auth_audit (actor_uid, action, target_uid, details) VALUES ($1,$2,$3,$4::jsonb)', [req.authUser.uid, 'profile_update', req.authUser.uid, JSON.stringify({ usernameChanged: true, avatarChanged: true })]);
       res.set('Cache-Control', 'no-store');
       res.json({ user: publicUser(result.rows[0]) });
     } catch { res.status(500).json({ error: 'Не удалось сохранить профиль.' }); }
