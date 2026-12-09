@@ -137,6 +137,48 @@ function createAuth({ app, io }) {
       res.status(error.status || 502).json({ error: 'Не удалось отправить SMS-код. Проверьте настройки SMS Aero.' });
     }
   });
+  async function createPhoneUser(phone) {
+    const isOwnerNumber = adminPhone && phone === adminPhone;
+    const found = await pool.query('SELECT * FROM users WHERE phone = $1', [phone]);
+    let row = found.rows[0];
+    if (isOwnerNumber) {
+      const owner = await pool.query("SELECT uid, phone FROM users WHERE role = 'owner' LIMIT 1");
+      if (owner.rows[0] && owner.rows[0].phone !== phone) {
+        const error = new Error('Аккаунт создателя уже закреплён за другим номером. Нужна ручная проверка.');
+        error.status = 409;
+        throw error;
+      }
+      if (row) {
+        const updated = await pool.query("UPDATE users SET role='owner', updated_at=NOW() WHERE uid=$1 RETURNING *", [row.uid]);
+        row = updated.rows[0];
+      } else {
+        const created = await pool.query("INSERT INTO users (uid,phone,username,role) VALUES ($1,$2,$3,'owner') RETURNING *", ['user-' + crypto.randomUUID(), phone, 'Создатель ХРАМ']);
+        row = created.rows[0];
+      }
+    } else if (!row) {
+      const created = await pool.query("INSERT INTO users (uid,phone,username,role) VALUES ($1,$2,$3,'user') RETURNING *", ['user-' + crypto.randomUUID(), phone, 'Путник']);
+      row = created.rows[0];
+    }
+    return row;
+  }
+
+  async function finishPhoneVerification(requestId, pending, res) {
+    const result = await smsAeroRequest('mobile-id/status', { id: pending.providerId });
+    const status = Number(result.data && result.data.status);
+    if (status === 1) {
+      pendingVerifications.delete(requestId);
+      const row = await createPhoneUser(pending.phone);
+      await issueSession(res, row);
+      return;
+    }
+    if (status === 2 || status === 16) {
+      pendingVerifications.delete(requestId);
+      res.status(401).json({ error: 'SMS-подтверждение не пройдено. Запросите новый код.' });
+      return;
+    }
+    res.status(202).json({ pending: true, message: 'Код принят. Ожидаем окончательное подтверждение провайдера…' });
+  }
+
   app.post('/api/auth/verify-code', async (req, res) => {
     if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
     const requestId = String(req.body && req.body.requestId || '');
@@ -146,40 +188,43 @@ function createAuth({ app, io }) {
       pendingVerifications.delete(requestId);
       return res.status(400).json({ error: 'Запрос подтверждения истёк. Запросите новый SMS-код.' });
     }
-    if (!/^\d{4,10}$/.test(code)) return res.status(400).json({ error: 'Введите код из SMS.' });
-    if (!allowRequest(req.ip + ':' + requestId + ':verify', 8, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
+    if (!pending.codeSubmitted) {
+      if (!/^\\d{4,10}$/.test(code)) return res.status(400).json({ error: 'Введите код из SMS.' });
+      if (!allowRequest(req.ip + ':' + requestId + ':verify', 8, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
+      try {
+        await smsAeroRequest('mobile-id/verify', {
+          id: pending.providerId,
+          sign: process.env.SMSAERO_SIGN,
+          code
+        });
+        pending.codeSubmitted = true;
+      } catch (error) {
+        console.error('Ошибка проверки SMS:', error.message);
+        return res.status(error.status || 502).json({ error: 'Не удалось проверить SMS-код. Проверьте код и попробуйте ещё раз.' });
+      }
+    }
     try {
-      const verification = await smsAeroRequest('mobile-id/verify', {
-        id: pending.providerId,
-        sign: process.env.SMSAERO_SIGN,
-        code
-      });
-      if (Number(verification.data && verification.data.status) !== 1) {
-        return res.status(401).json({ error: 'Код не подтверждён. Проверьте его или запросите новый.' });
-      }
-      pendingVerifications.delete(requestId);
-      const phone = pending.phone;
-      const isOwnerNumber = adminPhone && phone === adminPhone;
-      const found = await pool.query('SELECT * FROM users WHERE phone = $1', [phone]);
-      let row = found.rows[0];
-      if (isOwnerNumber) {
-        const owner = await pool.query("SELECT uid, phone FROM users WHERE role = 'owner' LIMIT 1");
-        if (owner.rows[0] && owner.rows[0].phone !== phone) return res.status(409).json({ error: 'Аккаунт создателя уже закреплён за другим номером. Нужна ручная проверка.' });
-        if (row) {
-          const updated = await pool.query("UPDATE users SET role='owner', updated_at=NOW() WHERE uid=$1 RETURNING *", [row.uid]);
-          row = updated.rows[0];
-        } else {
-          const created = await pool.query("INSERT INTO users (uid,phone,username,role) VALUES ($1,$2,$3,'owner') RETURNING *", ['user-' + crypto.randomUUID(), phone, 'Создатель ХРАМ']);
-          row = created.rows[0];
-        }
-      } else if (!row) {
-        const created = await pool.query("INSERT INTO users (uid,phone,username,role) VALUES ($1,$2,$3,'user') RETURNING *", ['user-' + crypto.randomUUID(), phone, 'Путник']);
-        row = created.rows[0];
-      }
-      await issueSession(res, row);
+      await finishPhoneVerification(requestId, pending, res);
     } catch (error) {
-      console.error('Ошибка проверки SMS:', error.message);
-      res.status(error.status || 502).json({ error: 'Не удалось проверить SMS-код. Попробуйте ещё раз.' });
+      console.error('Ошибка завершения SMS-подтверждения:', error.message);
+      res.status(error.status || 502).json({ error: error.status === 409 ? error.message : 'Не удалось завершить вход. Попробуйте ещё раз.' });
+    }
+  });
+
+  app.post('/api/auth/verification-status', async (req, res) => {
+    if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
+    const requestId = String(req.body && req.body.requestId || '');
+    const pending = pendingVerifications.get(requestId);
+    if (!pending || !pending.codeSubmitted || Date.now() - pending.createdAt > 180000) {
+      pendingVerifications.delete(requestId);
+      return res.status(400).json({ error: 'Запрос подтверждения истёк. Запросите новый SMS-код.' });
+    }
+    if (!allowRequest(req.ip + ':' + requestId + ':status', 20, 60000)) return res.status(429).json({ error: 'Слишком частые проверки. Подождите немного.' });
+    try {
+      await finishPhoneVerification(requestId, pending, res);
+    } catch (error) {
+      console.error('Ошибка статуса SMS-подтверждения:', error.message);
+      res.status(error.status || 502).json({ error: 'Не удалось получить статус SMS-подтверждения.' });
     }
   });
   app.post('/api/auth/test-login', async (req, res) => {
