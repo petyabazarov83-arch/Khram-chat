@@ -6,8 +6,6 @@
   <title>Храм</title>
 
   <!-- Подключение PWA Manifest и Client Script для приложений -->
-  <link rel="manifest" href="manifest.json">
-  <script src="client.js" defer></script>
 
   <style>
     :root {
@@ -1293,27 +1291,34 @@
     }
 
     async function startCircleCameraStream(deviceId = null) {
-      if (circleStream) {
-        circleStream.getTracks().forEach(t => t.stop());
-        await new Promise(r => setTimeout(r, 150));
-      }
-
-      let videoConstraints = deviceId 
-        ? { deviceId: { exact: deviceId } } 
+      const videoConstraints = deviceId
+        ? { deviceId: { exact: deviceId } }
         : { facingMode: { ideal: 'user' } };
-      
+      let nextStream;
       try {
-        circleStream = await navigator.mediaDevices.getUserMedia({ 
-          video: videoConstraints, 
-          audio: true 
+        nextStream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
+          audio: !circleStream
         });
       } catch (err) {
-        circleStream = await navigator.mediaDevices.getUserMedia({ 
-          video: true, 
-          audio: true 
+        nextStream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: !circleStream
         });
       }
-
+      const nextVideoTrack = nextStream.getVideoTracks()[0];
+      if (!nextVideoTrack) throw new Error('Камера не вернула видеопоток.');
+      if (circleStream) {
+        const previousVideoTrack = circleStream.getVideoTracks()[0];
+        if (previousVideoTrack) {
+          circleStream.removeTrack(previousVideoTrack);
+          previousVideoTrack.stop();
+        }
+        circleStream.addTrack(nextVideoTrack);
+        nextStream.getAudioTracks().forEach(track => track.stop());
+      } else {
+        circleStream = nextStream;
+      }
       circleHiddenVideo.srcObject = circleStream;
       await circleHiddenVideo.play().catch(() => {});
     }
@@ -1371,6 +1376,7 @@
           }
 
           if (circleStream) circleStream.getTracks().forEach(t => t.stop());
+          canvasStream.getTracks().forEach(t => t.stop());
           document.getElementById('record-modal').classList.remove('active');
         };
 
@@ -1428,6 +1434,14 @@
     let incomingOfferData = null;
     let callVideoDevices = [];
     let currentCallDeviceIndex = 0;
+    let rtcIceServers = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' }
+    ];
+    const pendingIceCandidates = {};
+    const iceConfigReady = fetch('/api/ice-config').then(r => r.ok ? r.json() : null)
+      .then(config => { if (config && Array.isArray(config.iceServers)) rtcIceServers = config.iceServers; })
+      .catch(() => {});
 
     const callModal = document.getElementById('call-modal');
     const localVideo = document.getElementById('local-video');
@@ -1464,73 +1478,46 @@
     document.getElementById('switch-cam-btn').addEventListener('click', async () => {
       if (!localStream) return;
 
+      const oldVideoTrack = localStream.getVideoTracks()[0];
       try {
         callVideoDevices = await getCameraDevices();
-        
-        let newStream;
-        const oldVideoTrack = localStream.getVideoTracks()[0];
-
-        // Определяем направление или устройство
-        let targetFacingMode = 'environment';
-        if (oldVideoTrack && oldVideoTrack.getSettings) {
-          const settings = oldVideoTrack.getSettings();
-          if (settings.facingMode === 'environment') {
-            targetFacingMode = 'user';
-          }
+        if (callVideoDevices.length < 2) {
+          return alert('Браузер обнаружил только одну доступную камеру.');
         }
 
-        // 1. Полностью останавливаем текущий видеопоток
-        if (oldVideoTrack) {
-          oldVideoTrack.stop();
-          localStream.removeTrack(oldVideoTrack);
-        }
+        const currentSettings = oldVideoTrack?.getSettings?.() || {};
+        const currentId = currentSettings.deviceId;
+        let nextIndex = callVideoDevices.findIndex(device => device.deviceId === currentId);
+        nextIndex = (nextIndex + 1) % callVideoDevices.length;
 
-        // 2. Пауза 200 мс для корректного освобождения оборудования ОС Android
-        await new Promise(resolve => setTimeout(resolve, 200));
-
-        // 3. Запрашиваем новую камеру с безопасным откатом
-        if (callVideoDevices.length >= 2) {
-          currentCallDeviceIndex = (currentCallDeviceIndex + 1) % callVideoDevices.length;
-          const nextDeviceId = callVideoDevices[currentCallDeviceIndex].deviceId;
-          try {
-            newStream = await navigator.mediaDevices.getUserMedia({
-              video: { deviceId: { exact: nextDeviceId } }
-            });
-          } catch (err) {
-            newStream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: { ideal: targetFacingMode } }
-            });
-          }
-        } else {
-          newStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: targetFacingMode } }
+        let nextStream;
+        try {
+          nextStream = await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: callVideoDevices[nextIndex].deviceId } },
+            audio: false
+          });
+        } catch (deviceError) {
+          const nextFacing = currentSettings.facingMode === 'environment' ? 'user' : 'environment';
+          nextStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: nextFacing } },
+            audio: false
           });
         }
-        
-        const newVideoTrack = newStream.getVideoTracks()[0];
 
-        // 4. Добавляем новый трек
+        const newVideoTrack = nextStream.getVideoTracks()[0];
+        if (!newVideoTrack) throw new Error('Не удалось получить видеопоток новой камеры.');
+
+        const senders = Object.values(peerConnections)
+          .flatMap(pc => pc.getSenders())
+          .filter(sender => sender.track && sender.track.kind === 'video');
+        await Promise.all(senders.map(sender => sender.replaceTrack(newVideoTrack)));
+
+        if (oldVideoTrack) localStream.removeTrack(oldVideoTrack);
         localStream.addTrack(newVideoTrack);
         localVideo.srcObject = localStream;
-
-        // 5. Обновляем WebRTC соединение
-        Object.values(peerConnections).forEach(pc => {
-          const senders = pc.getSenders();
-          const videoSender = senders.find(s => s.track && s.track.kind === 'video');
-          if (videoSender) {
-            videoSender.replaceTrack(newVideoTrack);
-          }
-        });
+        if (oldVideoTrack) oldVideoTrack.stop();
       } catch (e) {
-        alert('Ошибка при переключении камеры: ' + (e.message || e));
-        
-        // Автоматическое восстановление работы видеопотока
-        try {
-          const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true });
-          const fallbackTrack = fallbackStream.getVideoTracks()[0];
-          localStream.addTrack(fallbackTrack);
-          localVideo.srcObject = localStream;
-        } catch (err) {}
+        alert('Не удалось переключить камеру. Предыдущая камера оставлена включённой: ' + (e.message || e));
       }
     });
 
@@ -1553,15 +1540,12 @@
           });
 
           const screenTrack = screenStream.getVideoTracks()[0];
+          if (!screenTrack) throw new Error('Браузер не вернул видеодорожку экрана.');
+          const senders = Object.values(peerConnections)
+            .flatMap(pc => pc.getSenders())
+            .filter(sender => sender.track && sender.track.kind === 'video');
+          await Promise.all(senders.map(sender => sender.replaceTrack(screenTrack)));
           localVideo.srcObject = screenStream;
-
-          Object.values(peerConnections).forEach(pc => {
-            const senders = pc.getSenders();
-            const videoSender = senders.find(s => s.track && s.track.kind === 'video');
-            if (videoSender) {
-              videoSender.replaceTrack(screenTrack);
-            }
-          });
 
           shareScreenBtn.textContent = '🖥 Стоп экран';
           shareScreenBtn.classList.add('danger');
@@ -1579,30 +1563,25 @@
       }
     });
 
-    function stopScreenSharing() {
+    async function stopScreenSharing() {
+      const cameraTrack = localStream?.getVideoTracks()[0];
+      if (cameraTrack) {
+        const senders = Object.values(peerConnections)
+          .flatMap(pc => pc.getSenders())
+          .filter(sender => sender.track && sender.track.kind === 'video');
+        await Promise.all(senders.map(sender => sender.replaceTrack(cameraTrack).catch(() => {})));
+        localVideo.srcObject = localStream;
+      }
       if (screenStream) {
-        screenStream.getTracks().forEach(t => t.stop());
+        screenStream.getTracks().forEach(track => track.stop());
         screenStream = null;
       }
-
-      if (localStream) {
-        const videoTrack = localStream.getVideoTracks()[0];
-        localVideo.srcObject = localStream;
-
-        Object.values(peerConnections).forEach(pc => {
-          const senders = pc.getSenders();
-          const videoSender = senders.find(s => s.track && s.track.kind === 'video');
-          if (videoSender && videoTrack) {
-            videoSender.replaceTrack(videoTrack);
-          }
-        });
-      }
-
       shareScreenBtn.textContent = '🖥️ Экран';
       shareScreenBtn.classList.remove('danger');
     }
 
     async function initLocalStream() {
+      await iceConfigReady;
       if (!localStream) {
         localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
         localVideo.srcObject = localStream;
@@ -1671,6 +1650,9 @@
 
       const pc = createPeerConnection(incomingOfferData.fromUid);
       await pc.setRemoteDescription(new RTCSessionDescription(incomingOfferData.offer));
+      const queuedCandidates = pendingIceCandidates[incomingOfferData.fromUid] || [];
+      for (const candidate of queuedCandidates) await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+      pendingIceCandidates[incomingOfferData.fromUid] = [];
 
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
@@ -1686,13 +1668,21 @@
       const pc = peerConnections[data.fromUid];
       if (pc) {
         await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+        const queued = pendingIceCandidates[data.fromUid] || [];
+        for (const candidate of queued) await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+        pendingIceCandidates[data.fromUid] = [];
       }
     });
 
     socket.on('ice-candidate', async (data) => {
+      if (!data || !data.fromUid || !data.candidate) return;
       const pc = peerConnections[data.fromUid];
-      if (pc && data.candidate) {
-        await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+      if (pc && pc.remoteDescription) {
+        await pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(() => {});
+      } else {
+        // Candidate может прийти до того, как пользователь примет входящий звонок.
+        pendingIceCandidates[data.fromUid] = pendingIceCandidates[data.fromUid] || [];
+        pendingIceCandidates[data.fromUid].push(data.candidate);
       }
     });
 
@@ -1736,12 +1726,8 @@
         return peerConnections[remoteUid];
       }
 
-      const pc = new RTCPeerConnection({
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' }
-        ]
-      });
+      const pc = new RTCPeerConnection({ iceServers: rtcIceServers });
+      pendingIceCandidates[remoteUid] = pendingIceCandidates[remoteUid] || [];
 
       peerConnections[remoteUid] = pc;
 
@@ -1761,6 +1747,11 @@
 
       pc.ontrack = (event) => {
         addRemoteVideo(remoteUid, event.streams[0]);
+      };
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'failed') {
+          console.warn('WebRTC connection failed. Check TURN server configuration.');
+        }
       };
 
       return pc;

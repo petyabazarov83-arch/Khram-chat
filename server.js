@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
@@ -19,23 +20,51 @@ const storage = multer.diskStorage({
     cb(null, uploadDir);
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname) || '.bin';
-    cb(null, 'file-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7) + ext);
+    const ext = path.extname(file.originalname).toLowerCase().slice(0, 12) || '.bin';
+    cb(null, 'file-' + crypto.randomUUID() + ext);
   }
 });
 
 const upload = multer({
   storage: storage,
-  limits: { fileSize: 500 * 1024 * 1024 } // Лимит 500 МБ
+  limits: { fileSize: 50 * 1024 * 1024, files: 1 } // До 50 МБ на один файл
 });
 
-app.use(express.json({ limit: '500mb' }));
-app.use(express.urlencoded({ limit: '500mb', extended: true }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ limit: '1mb', extended: true }));
+
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'khram' }));
+
+app.get('/api/ice-config', (_req, res) => {
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ];
+  const turnUrls = (process.env.TURN_URLS || process.env.TURN_URL || '')
+    .split(',').map(value => value.trim()).filter(Boolean);
+  if (turnUrls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+    iceServers.push({
+      urls: turnUrls,
+      username: process.env.TURN_USERNAME,
+      credential: process.env.TURN_CREDENTIAL
+    });
+  }
+  res.set('Cache-Control', 'no-store');
+  res.json({ iceServers, turnConfigured: iceServers.length > 2 });
+});
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(uploadDir));
 
 // Маршрут для загрузки тяжелых файлов, фото и кружочков
-app.post('/upload', upload.single('file'), (req, res) => {
+app.post('/upload', (req, res, next) => {
+  upload.single('file')(req, res, (error) => {
+    if (error) {
+      const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      return res.status(status).json({ error: error.message || 'Ошибка загрузки файла' });
+    }
+    next();
+  });
+}, (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'Файл не загружен' });
   }
@@ -44,7 +73,7 @@ app.post('/upload', upload.single('file'), (req, res) => {
 });
 
 const io = new Server(server, {
-  maxHttpBufferSize: 5e8, // 500 MB
+  maxHttpBufferSize: 1e6, // Сигналинг и сообщения, не передача самих файлов
   pingTimeout: 120000,
   pingInterval: 25000,
   cors: {
@@ -62,13 +91,19 @@ const BOT_UID = 'bot-assistant';
 io.on('connection', (socket) => {
 
   socket.on('register', (profile) => {
-    if (!profile || !profile.uid) return;
-    socket.userData = profile;
-    users.set(socket.id, profile);
-    socket.join(profile.uid);
+    if (!profile || typeof profile.uid !== 'string' || profile.uid.length < 1 || profile.uid.length > 80) return;
+    const safeProfile = {
+      uid: profile.uid,
+      username: String(profile.username || 'Путник').slice(0, 40),
+      avatar: typeof profile.avatar === 'string' ? profile.avatar.slice(0, 500000) : '',
+      phone: String(profile.phone || '').slice(0, 30)
+    };
+    socket.userData = safeProfile;
+    users.set(socket.id, safeProfile);
+    socket.join(safeProfile.uid);
 
     groups.forEach((group, groupId) => {
-      if (group.members && group.members.includes(profile.uid)) {
+      if (group.members && group.members.includes(safeProfile.uid)) {
         socket.join(groupId);
       }
     });
@@ -77,7 +112,13 @@ io.on('connection', (socket) => {
   });
 
   socket.on('chat message', (msg) => {
-    if (!msg || !msg.targetUid) return;
+    if (!socket.userData || !msg || typeof msg.targetUid !== 'string' || msg.targetUid.length > 100) return;
+    msg.senderUid = socket.userData.uid;
+    msg.senderName = socket.userData.username;
+    if (msg.isGroup) {
+      const group = groups.get(msg.targetUid);
+      if (!group || !group.members.includes(socket.userData.uid)) return;
+    }
 
     if (!msg.id) {
       msg.id = 'msg-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
@@ -128,13 +169,16 @@ io.on('connection', (socket) => {
 
   // НОВЫЕ СОБЫТИЯ: Редактирование и Удаление сообщений на сервере
   socket.on('edit-message', (data) => {
-    if (!data || !data.msgId || !data.targetUid) return;
+    if (!socket.userData || !data || !data.msgId || !data.targetUid) return;
+    data.senderUid = socket.userData.uid;
     const chatId = data.isGroup ? data.targetUid : [data.senderUid, data.targetUid].sort().join('_');
     const history = messageHistory.get(chatId) || [];
     const msg = history.find(m => m.id === data.msgId);
-    if (msg) {
+    if (msg && msg.senderUid === socket.userData.uid && typeof data.newContent === 'string' && data.newContent.length <= 10000) {
       msg.content = data.newContent;
       msg.edited = true;
+    } else {
+      return;
     }
 
     const payload = { msgId: data.msgId, newContent: data.newContent, chatId: data.isGroup ? data.targetUid : data.senderUid };
@@ -147,12 +191,15 @@ io.on('connection', (socket) => {
   });
 
   socket.on('delete-message', (data) => {
-    if (!data || !data.msgId || !data.targetUid) return;
+    if (!socket.userData || !data || !data.msgId || !data.targetUid) return;
+    data.senderUid = socket.userData.uid;
     const chatId = data.isGroup ? data.targetUid : [data.senderUid, data.targetUid].sort().join('_');
     if (messageHistory.has(chatId)) {
-      const history = messageHistory.get(chatId).filter(m => m.id !== data.msgId);
-      messageHistory.set(chatId, history);
-    }
+      const existing = messageHistory.get(chatId);
+      const target = existing.find(m => m.id === data.msgId);
+      if (!target || target.senderUid !== socket.userData.uid) return;
+      messageHistory.set(chatId, existing.filter(m => m.id !== data.msgId));
+    } else return;
 
     const payload = { msgId: data.msgId };
     if (data.isGroup) {
@@ -164,7 +211,12 @@ io.on('connection', (socket) => {
   });
 
   socket.on('get-chat-history', (data) => {
-    if (!data || !data.targetUid || !data.myUid) return;
+    if (!socket.userData || !data || !data.targetUid) return;
+    data.myUid = socket.userData.uid;
+    if (data.isGroup) {
+      const group = groups.get(data.targetUid);
+      if (!group || !group.members.includes(socket.userData.uid)) return;
+    }
     const chatId = data.isGroup ? data.targetUid : (
       [data.myUid, data.targetUid].sort().join('_')
     );
@@ -173,14 +225,16 @@ io.on('connection', (socket) => {
   });
 
   socket.on('create-group', (groupData) => {
-    const groupId = 'group-' + Math.random().toString(36).substring(2, 9);
-    const members = Array.from(new Set([...(groupData.members || []), groupData.ownerUid]));
+    if (!socket.userData || !groupData || !Array.isArray(groupData.members)) return;
+    const ownerUid = socket.userData.uid;
+    const groupId = 'group-' + crypto.randomUUID().slice(0, 12);
+    const members = Array.from(new Set([...groupData.members.filter(uid => typeof uid === 'string' && uid.length <= 80), ownerUid])).slice(0, 100);
 
     const newGroup = {
       id: groupId,
       name: groupData.name || 'Новая группа',
       members: members,
-      ownerUid: groupData.ownerUid
+      ownerUid
     };
 
     groups.set(groupId, newGroup);
@@ -232,8 +286,9 @@ io.on('connection', (socket) => {
 
   // WebRTC Сигналинг
   socket.on('call-user', (data) => {
-    const senderUid = socket.userData ? socket.userData.uid : data.senderUid;
-    const senderName = socket.userData ? socket.userData.username : 'Пользователь';
+    if (!socket.userData || !data || typeof data.targetUid !== 'string' || !data.offer) return;
+    const senderUid = socket.userData.uid;
+    const senderName = socket.userData.username;
 
     io.to(data.targetUid).emit('incoming-call', {
       fromUid: senderUid,
@@ -245,7 +300,8 @@ io.on('connection', (socket) => {
   });
 
   socket.on('make-answer', (data) => {
-    const fromUid = socket.userData ? socket.userData.uid : '';
+    if (!socket.userData || !data || typeof data.targetUid !== 'string' || !data.answer) return;
+    const fromUid = socket.userData.uid;
     io.to(data.targetUid).emit('call-answered', {
       fromUid: fromUid,
       answer: data.answer
@@ -253,7 +309,8 @@ io.on('connection', (socket) => {
   });
 
   socket.on('ice-candidate', (data) => {
-    const fromUid = socket.userData ? socket.userData.uid : '';
+    if (!socket.userData || !data || typeof data.targetUid !== 'string' || !data.candidate) return;
+    const fromUid = socket.userData.uid;
     io.to(data.targetUid).emit('ice-candidate', {
       fromUid: fromUid,
       candidate: data.candidate
@@ -263,7 +320,7 @@ io.on('connection', (socket) => {
   // ДОБАВЛЕНО: Обработка события смены камеры во время WebRTC звонка
   socket.on('switch-camera-offer', (data) => {
     const fromUid = socket.userData ? socket.userData.uid : '';
-    if (data && data.targetUid) {
+    if (socket.userData && data && data.targetUid && data.offer) {
       io.to(data.targetUid).emit('switch-camera-offer', {
         fromUid: fromUid,
         offer: data.offer
@@ -273,7 +330,7 @@ io.on('connection', (socket) => {
 
   socket.on('switch-camera-answer', (data) => {
     const fromUid = socket.userData ? socket.userData.uid : '';
-    if (data && data.targetUid) {
+    if (socket.userData && data && data.targetUid && data.answer) {
       io.to(data.targetUid).emit('switch-camera-answer', {
         fromUid: fromUid,
         answer: data.answer
@@ -283,7 +340,7 @@ io.on('connection', (socket) => {
 
   socket.on('end-call', (data) => {
     const fromUid = socket.userData ? socket.userData.uid : '';
-    if (data.targetUid) {
+    if (socket.userData && data && data.targetUid) {
       io.to(data.targetUid).emit('call-ended', { fromUid });
     }
   });
