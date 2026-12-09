@@ -119,8 +119,17 @@ function createChatStore(pool) {
   }
 
   async function deleteGroup(actor, groupId) {
-    const result = await pool.query('DELETE FROM chat_groups WHERE id=$1 AND owner_uid=$2 RETURNING id', [groupId, actor.uid]);
-    return result.rowCount > 0;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query('DELETE FROM chat_groups WHERE id=$1 AND owner_uid=$2 RETURNING id', [groupId, actor.uid]);
+      if (result.rowCount) await client.query('DELETE FROM messages WHERE chat_id=$1', [groupId]);
+      await client.query('COMMIT');
+      return result.rowCount > 0;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
   }
 
   async function hideDirectChat(actor, otherUid) {
