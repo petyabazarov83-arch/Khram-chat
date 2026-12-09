@@ -4,6 +4,10 @@ CREATE TABLE IF NOT EXISTS users (
   uid TEXT NOT NULL UNIQUE,
   phone TEXT UNIQUE,
   username TEXT NOT NULL DEFAULT 'Путник',
+  username_norm TEXT,
+  password_hash TEXT,
+  recovery_code_hash TEXT,
+  phone_search_enabled BOOLEAN NOT NULL DEFAULT false,
   avatar TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'owner', 'test')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -12,6 +16,10 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_single_owner
   ON users (role) WHERE role = 'owner';
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_norm_unique
+  ON users (username_norm) WHERE username_norm IS NOT NULL;
+CREATE INDEX IF NOT EXISTS users_phone_search
+  ON users (phone) WHERE phone_search_enabled = true;
 
 CREATE TABLE IF NOT EXISTS auth_audit (
   id BIGSERIAL PRIMARY KEY,
