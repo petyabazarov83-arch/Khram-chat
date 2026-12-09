@@ -844,18 +844,19 @@
       if (msg.type === 'text') {
         contentHTML = `<div class="msg-text-content">${escapeHTML(msg.content)}</div>`;
       } else if (msg.type === 'audio') {
-        contentHTML = `<div class="audio-player-wrapper"><audio src="${msg.content}" controls style="max-width:200px; height:36px;"></audio></div>`;
+        contentHTML = `<div class="audio-player-wrapper"><audio src="${escapeHTML(msg.content)}" controls preload="metadata"></audio></div>`;
       } else if (msg.type === 'circle' || msg.type === 'round' || msg.type === 'video-circle') {
         contentHTML = `
-          <div class="video-circle-container" data-src="${encodeURIComponent(msg.content)}">
-            <video src="${msg.content}" autoplay loop muted playsinline></video>
+          <div class="video-circle-container" data-src="${encodeURIComponent(msg.content || '')}">
+            <video src="${escapeHTML(msg.content)}" autoplay loop muted playsinline preload="metadata"></video>
           </div>
         `;
       } else if (msg.type === 'file') {
+        const safeUrl = escapeHTML(msg.content || '');
         if (msg.fileType && msg.fileType.startsWith('image/')) {
-          contentHTML = `<img src="${msg.content}" class="chat-media-img" onclick="window.open('${msg.content}', '_blank')">`;
+          contentHTML = `<img src="${safeUrl}" class="chat-media-img" alt="${escapeHTML(msg.fileName || 'Изображение')}">`;
         } else {
-          contentHTML = `<a href="${msg.content}" download="${msg.fileName || 'file'}" style="color:var(--brand-color); text-decoration:underline; font-weight:bold;">📁 ${escapeHTML(msg.fileName || 'Скачать файл')}</a>`;
+          contentHTML = `<a href="${safeUrl}" download="${escapeHTML(msg.fileName || 'file')}" style="color:var(--brand-color); text-decoration:underline; font-weight:bold;">📁 ${escapeHTML(msg.fileName || 'Скачать файл')}</a>`;
         }
       }
 
@@ -883,11 +884,17 @@
       }
       
       const circleEl = msgDiv.querySelector('.video-circle-container');
-      if (circleEl) {
+      if (circleEl && !circleEl.dataset.bound) {
+        circleEl.dataset.bound = '1';
         circleEl.addEventListener('click', () => {
           const rawSrc = decodeURIComponent(circleEl.dataset.src);
           playCircleModal(rawSrc);
         });
+      }
+      const imageEl = msgDiv.querySelector('.chat-media-img');
+      if (imageEl && !imageEl.dataset.bound) {
+        imageEl.dataset.bound = '1';
+        imageEl.addEventListener('click', () => window.open(imageEl.src, '_blank', 'noopener'));
       }
 
       messagesContainer.scrollTop = messagesContainer.scrollHeight;
@@ -995,23 +1002,20 @@
     // Функция загрузки тяжелых файлов на сервер через POST
     async function uploadFileToServer(file) {
       const formData = new FormData();
-      formData.append('file', file);
-
-      const response = await fetch('/upload', {
-        method: 'POST',
-        body: formData
-      });
-
-      if (!response.ok) {
-        throw new Error('Ошибка при загрузке файла');
+      formData.append('file', file, file.name || 'attachment');
+      const response = await fetch('/upload', { method: 'POST', body: formData });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.url) {
+        throw new Error(result.error || 'Сервер не смог сохранить файл.');
       }
-
-      return await response.json();
+      return result;
     }
 
     document.getElementById('file-input').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file || !currentChatUid) return;
+      const targetUid = currentChatUid;
+      const targetIsGroup = isCurrentGroup;
 
       const now = new Date();
       const timeStr = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
@@ -1023,8 +1027,8 @@
           id: 'file-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
           senderUid: myProfile.uid,
           senderName: myProfile.username,
-          targetUid: currentChatUid,
-          isGroup: isCurrentGroup,
+          targetUid,
+          isGroup: targetIsGroup,
           type: 'file',
           content: uploadResult.url,
           fileName: file.name,
@@ -1033,8 +1037,8 @@
           timestamp: timeStr
         };
 
-        appendMessageToUI(msgData);
-        saveMessageToHistory(currentChatUid, msgData);
+        saveMessageToHistory(targetUid, msgData);
+        if (currentChatUid === targetUid) appendMessageToUI(msgData);
         socket.emit('chat message', msgData);
       } catch (err) {
         alert('Не удалось отправить файл: ' + err.message);
@@ -1197,6 +1201,25 @@
       return `${m}:${s}`;
     }
 
+    function createCompatibleRecorder(stream, mediaKind) {
+      const candidates = mediaKind === 'audio'
+        ? ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
+        : ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+      const mimeType = candidates.find(type =>
+        window.MediaRecorder && MediaRecorder.isTypeSupported &&
+        MediaRecorder.isTypeSupported(type)
+      );
+      return mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    }
+
+    function getRecordingExtension(mimeType, fallback) {
+      const type = (mimeType || '').toLowerCase();
+      if (type.includes('mp4')) return 'mp4';
+      if (type.includes('ogg')) return 'ogg';
+      if (type.includes('webm')) return 'webm';
+      return fallback;
+    }
+
     recordAudioBtn.addEventListener('click', async () => {
       if (mediaRecorderAudio && mediaRecorderAudio.state === 'recording') {
         mediaRecorderAudio.stop();
@@ -1205,55 +1228,58 @@
         clearInterval(audioTimerInterval);
         return;
       }
-
+      if (!currentChatUid) return alert('Сначала откройте чат.');
+      const targetUid = currentChatUid;
+      const targetIsGroup = isCurrentGroup;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaRecorderAudio = new MediaRecorder(stream);
+        mediaRecorderAudio = createCompatibleRecorder(stream, 'audio');
         audioChunks = [];
-
-        mediaRecorderAudio.ondataavailable = e => audioChunks.push(e.data);
-        
+        mediaRecorderAudio.ondataavailable = event => {
+          if (event.data && event.data.size > 0) audioChunks.push(event.data);
+        };
         mediaRecorderAudio.onstop = async () => {
-          const blob = new Blob(audioChunks, { type: 'audio/webm' });
-          const file = new File([blob], 'audio.webm', { type: 'audio/webm' });
-          const now = new Date();
-          const timeStr = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
-
           try {
+            const mimeType = mediaRecorderAudio.mimeType || audioChunks[0]?.type || 'audio/webm';
+            const blob = new Blob(audioChunks, { type: mimeType });
+            if (!blob.size) throw new Error('Запись получилась пустой.');
+            const file = new File([blob], 'voice-message.' + getRecordingExtension(mimeType, 'webm'), { type: mimeType });
             const uploadResult = await uploadFileToServer(file);
-
+            const now = new Date();
             const audioMsg = {
               id: 'audio-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
               senderUid: myProfile.uid,
               senderName: myProfile.username,
-              targetUid: currentChatUid,
-              isGroup: isCurrentGroup,
+              targetUid,
+              isGroup: targetIsGroup,
               type: 'audio',
               content: uploadResult.url,
-              timestamp: timeStr
+              fileName: file.name,
+              fileType: mimeType,
+              fileSize: file.size,
+              timestamp: now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0')
             };
-
-            appendMessageToUI(audioMsg);
-            saveMessageToHistory(currentChatUid, audioMsg);
+            saveMessageToHistory(targetUid, audioMsg);
+            if (currentChatUid === targetUid) appendMessageToUI(audioMsg);
             socket.emit('chat message', audioMsg);
-          } catch (err) {
-            alert('Ошибка отправки голосового сообщения');
+          } catch (error) {
+            alert('Не удалось отправить голосовое сообщение: ' + (error.message || error));
+          } finally {
+            stream.getTracks().forEach(track => track.stop());
+            mediaRecorderAudio = null;
           }
-
-          stream.getTracks().forEach(track => track.stop());
         };
-
-        mediaRecorderAudio.start();
+        mediaRecorderAudio.start(250);
         recordAudioBtn.classList.add('active-rec');
         audioSeconds = 0;
-        audioTimerEl.textContent = "00:00";
+        audioTimerEl.textContent = '00:00';
         audioTimerEl.classList.add('active');
         audioTimerInterval = setInterval(() => {
           audioSeconds++;
           audioTimerEl.textContent = formatTime(audioSeconds);
         }, 1000);
-      } catch (err) {
-        alert('Не удалось получить доступ к микрофону');
+      } catch (error) {
+        alert('Не удалось начать запись голосового сообщения: ' + (error.message || error));
       }
     });
 
@@ -1320,72 +1346,67 @@
 
     document.getElementById('record-circle-btn').addEventListener('click', async () => {
       if (!currentChatUid) return alert('Сначала откройте чат!');
-
+      const targetUid = currentChatUid;
+      const targetIsGroup = isCurrentGroup;
       try {
         circleVideoDevices = await getCameraDevices();
         currentCircleDeviceIndex = 0;
-
         await startCircleCameraStream(circleVideoDevices[0]?.deviceId);
-        
         drawCircleToCanvas();
-        const canvasStream = circleCanvas.captureStream(30);
-        
-        const audioTrack = circleStream.getAudioTracks()[0];
-        if (audioTrack) canvasStream.addTrack(audioTrack);
-
-        document.getElementById('record-modal').classList.add('active');
-
-        mediaRecorderCircle = new MediaRecorder(canvasStream, { mimeType: 'video/webm' });
+        // Записываем исходный поток камеры: это надёжнее на мобильных Safari,
+        // где canvas.captureStream и WebM могут отсутствовать.
+        mediaRecorderCircle = createCompatibleRecorder(circleStream, 'video');
         circleChunks = [];
-
-        mediaRecorderCircle.ondataavailable = e => {
-          if (e.data.size > 0) circleChunks.push(e.data);
+        document.getElementById('record-modal').classList.add('active');
+        mediaRecorderCircle.ondataavailable = event => {
+          if (event.data && event.data.size > 0) circleChunks.push(event.data);
         };
-
         mediaRecorderCircle.onstop = async () => {
           cancelAnimationFrame(circleCanvasAnimFrame);
-          const blob = new Blob(circleChunks, { type: 'video/webm' });
-          const file = new File([blob], 'circle.webm', { type: 'video/webm' });
-          const now = new Date();
-          const timeStr = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
-
           try {
+            const mimeType = mediaRecorderCircle.mimeType || circleChunks[0]?.type || 'video/webm';
+            const blob = new Blob(circleChunks, { type: mimeType });
+            if (!blob.size) throw new Error('Запись получилась пустой.');
+            const file = new File([blob], 'video-circle.' + getRecordingExtension(mimeType, 'webm'), { type: mimeType });
             const uploadResult = await uploadFileToServer(file);
-
+            const now = new Date();
             const circleMsg = {
               id: 'circle-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
               senderUid: myProfile.uid,
               senderName: myProfile.username,
-              targetUid: currentChatUid,
-              isGroup: isCurrentGroup,
+              targetUid,
+              isGroup: targetIsGroup,
               type: 'circle',
               content: uploadResult.url,
-              timestamp: timeStr
+              fileName: file.name,
+              fileType: mimeType,
+              fileSize: file.size,
+              timestamp: now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0')
             };
-            
-            appendMessageToUI(circleMsg);
-            saveMessageToHistory(currentChatUid, circleMsg);
+            saveMessageToHistory(targetUid, circleMsg);
+            if (currentChatUid === targetUid) appendMessageToUI(circleMsg);
             socket.emit('chat message', circleMsg);
-          } catch (err) {
-            alert('Не удалось загрузить видеокружок на сервер');
+          } catch (error) {
+            alert('Не удалось отправить видеокружок: ' + (error.message || error));
+          } finally {
+            if (circleStream) circleStream.getTracks().forEach(track => track.stop());
+            circleStream = null;
+            document.getElementById('record-modal').classList.remove('active');
+            mediaRecorderCircle = null;
           }
-
-          if (circleStream) circleStream.getTracks().forEach(t => t.stop());
-          document.getElementById('record-modal').classList.remove('active');
         };
-
-        mediaRecorderCircle.start(100);
-
+        mediaRecorderCircle.start(250);
         circleSeconds = 0;
         const circleRecTimer = document.getElementById('circle-rec-timer');
-        circleRecTimer.textContent = "00:00";
+        circleRecTimer.textContent = '00:00';
         circleTimerInterval = setInterval(() => {
           circleSeconds++;
           circleRecTimer.textContent = formatTime(circleSeconds);
         }, 1000);
-
-      } catch (err) {
-        alert('Не удалось получить доступ к камере или микрофону');
+      } catch (error) {
+        if (circleStream) circleStream.getTracks().forEach(track => track.stop());
+        circleStream = null;
+        alert('Не удалось запустить видеокружок: ' + (error.message || error));
       }
     });
 
