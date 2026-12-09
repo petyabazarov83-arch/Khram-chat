@@ -19,11 +19,16 @@ function createAuth({ app, io }) {
   const adminPhone = normalizePhone(process.env.ADMIN_PHONE);
   const twilioReady = Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
   const testLoginEnabled = Boolean(pool && jwtSecret && process.env.TEST_ACCOUNT_CODE);
-  const authEnabled = Boolean(pool && jwtSecret && (twilioReady || testLoginEnabled));
+  const authEnabled = Boolean(pool && jwtSecret && twilioReady);
+  const requireAuth = process.env.REQUIRE_AUTH === 'true';
   const requestWindows = new Map();
 
   async function initialize() {
-    if (!pool) return;
+    if (!pool) {
+      if (requireAuth) throw new Error('REQUIRE_AUTH включён, но DATABASE_URL не задан.');
+      return;
+    }
+    if (requireAuth && !authEnabled) throw new Error('Для обязательного входа настройте AUTH_JWT_SECRET, ADMIN_PHONE и Twilio Verify.');
     await pool.query(
       'CREATE TABLE IF NOT EXISTS users (' +
       'id BIGSERIAL PRIMARY KEY, uid TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, ' +
@@ -167,8 +172,32 @@ function createAuth({ app, io }) {
     } catch { res.status(500).json({ error: 'Не удалось загрузить профиль.' }); }
   });
 
+  async function httpAuth(req, res, next) {
+    if (!authEnabled) return res.status(503).json({ error: 'Авторизация ещё не настроена.' });
+    const payload = verifyToken((req.headers.authorization || '').replace(/^Bearer\\s+/i, ''));
+    if (!payload) return res.status(401).json({ error: 'Требуется подтверждённый вход.' });
+    try {
+      const result = await pool.query('SELECT * FROM users WHERE uid=$1', [payload.sub]);
+      if (!result.rows[0]) return res.status(401).json({ error: 'Аккаунт не найден.' });
+      req.authUser = publicUser(result.rows[0]);
+      next();
+    } catch { res.status(500).json({ error: 'Не удалось проверить сессию.' }); }
+  }
+
+  app.patch('/api/auth/profile', httpAuth, async (req, res) => {
+    const username = String(req.body && req.body.username || '').trim();
+    const avatar = String(req.body && req.body.avatar || '');
+    if (username.length < 2 || username.length > 40) return res.status(400).json({ error: 'Имя должно содержать от 2 до 40 символов.' });
+    if (avatar.length > 250000 || (avatar && !/^data:image\\/(png|jpeg|webp|gif);base64,/.test(avatar))) return res.status(400).json({ error: 'Недопустимый формат или размер аватара.' });
+    try {
+      const result = await pool.query('UPDATE users SET username=$1, avatar=$2, updated_at=NOW() WHERE uid=$3 RETURNING *', [username, avatar, req.authUser.uid]);
+      res.set('Cache-Control', 'no-store');
+      res.json({ user: publicUser(result.rows[0]) });
+    } catch { res.status(500).json({ error: 'Не удалось сохранить профиль.' }); }
+  });
+
   io.use(async (socket, next) => {
-    if (!authEnabled) return next();
+    if (!authEnabled) return requireAuth ? next(new Error('AUTH_NOT_CONFIGURED')) : next();
     const payload = verifyToken(socket.handshake.auth && socket.handshake.auth.token);
     if (!payload) return next(new Error('AUTH_REQUIRED'));
     try {
@@ -179,6 +208,6 @@ function createAuth({ app, io }) {
       next();
     } catch { next(new Error('AUTH_UNAVAILABLE')); }
   });
-  return { initialize, authEnabled, testLoginEnabled, pool };
+  return { initialize, authEnabled, testLoginEnabled, pool, httpAuth };
 }
 module.exports = { createAuth };
