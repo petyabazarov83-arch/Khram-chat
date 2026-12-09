@@ -18,8 +18,8 @@ function createAuth({ app, io }) {
   const jwtSecret = process.env.AUTH_JWT_SECRET;
   const adminPhone = normalizePhone(process.env.ADMIN_PHONE);
   const twilioReady = Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
-  const authEnabled = Boolean(pool && jwtSecret && twilioReady);
   const testLoginEnabled = Boolean(pool && jwtSecret && process.env.TEST_ACCOUNT_CODE);
+  const authEnabled = Boolean(pool && jwtSecret && (twilioReady || testLoginEnabled));
   const requestWindows = new Map();
 
   async function initialize() {
@@ -30,7 +30,7 @@ function createAuth({ app, io }) {
       "username TEXT NOT NULL DEFAULT 'Путник', avatar TEXT NOT NULL DEFAULT '', " +
       "role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','owner','test')), " +
       'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());' +
-      'CREATE UNIQUE INDEX IF NOT EXISTS users_single_owner ON users (role) WHERE role = \\'owner\\';' +
+      "CREATE UNIQUE INDEX IF NOT EXISTS users_single_owner ON users (role) WHERE role = 'owner';" +
       'CREATE TABLE IF NOT EXISTS auth_audit (' +
       'id BIGSERIAL PRIMARY KEY, actor_uid TEXT, action TEXT NOT NULL, target_uid TEXT, ' +
       "details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());'
@@ -94,10 +94,10 @@ function createAuth({ app, io }) {
 
   app.get('/api/auth/config', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ enabled: authEnabled, smsEnabled: authEnabled, testLoginEnabled });
+    res.json({ enabled: authEnabled, smsEnabled: Boolean(pool && jwtSecret && twilioReady), testLoginEnabled });
   });
   app.post('/api/auth/request-code', async (req, res) => {
-    if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
+    if (!pool || !jwtSecret || !twilioReady) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
     const phone = normalizePhone(req.body && req.body.phone);
     if (!/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({ error: 'Введите номер в международном формате, например +79990000000.' });
     if (!allowRequest(req.ip + ':' + phone, 3, 600000)) return res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
