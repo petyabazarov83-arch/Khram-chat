@@ -325,9 +325,9 @@
       width: 100%;
       min-width: 0;
       min-height: 0;
+      height: -webkit-fill-available;
       height: 100vh;
       height: 100dvh;
-      height: -webkit-fill-available;
     }
     header, .nav-tabs, .page, #chat-window-modal,
     #messages, #controls, .input-row {
@@ -376,6 +376,7 @@
       #app {
         display: flex;
         flex-direction: column;
+        height: -webkit-fill-available;
         height: 100vh;
         height: 100dvh;
         max-width: none;
@@ -1787,8 +1788,11 @@
     });
 
     shareScreenBtn.addEventListener('click', async () => {
-      if (!navigator.mediaDevices?.getDisplayMedia) {
-        return alert('Демонстрация экрана недоступна в этом браузере или соединении. Откройте ХРАМ по HTTPS на компьютере.');
+      if (!window.isSecureContext) {
+        return alert('Для демонстрации экрана откройте ХРАМ через защищённое HTTPS-соединение.');
+      }
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+        return alert('Этот браузер не предоставляет функцию демонстрации экрана. На телефонах она доступна не во всех браузерах; попробуйте обновлённый Chrome на Android или системное приложение, если используете iPhone.');
       }
       if (!screenStream) {
         let capturedStream = null;
