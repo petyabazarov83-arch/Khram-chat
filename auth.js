@@ -143,13 +143,14 @@ function createAuth({ app, io }) {
     const phoneSearchEnabled = Boolean(req.body && req.body.phoneSearchEnabled);
     const suppliedOwnerCode = String(req.body && req.body.ownerSetupCode || '');
     if (!/^[\p{L}\p{N}_.-]{3,24}$/u.test(username)) return res.status(400).json({ error: 'Логин: от 3 до 24 букв, цифр или символов _ . -.' });
+    if (usernameNorm === 'khram-test-account') return res.status(400).json({ error: 'Этот логин зарезервирован для тестового аккаунта.' });
     if (!validatePassword(password)) return res.status(400).json({ error: 'Пароль должен содержать от 10 до 128 символов.' });
     if (phone && !/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({ error: 'Введите номер в международном формате, например +79990000000.' });
     if (phoneSearchEnabled && !phone) return res.status(400).json({ error: 'Для поиска по номеру сначала укажите номер телефона.' });
     if (!allowRequest('register:' + req.ip, 8, 3600000)) return res.status(429).json({ error: 'Слишком много попыток регистрации. Попробуйте позже.' });
     try {
       let role = 'user';
-      if (ownerSetupCode && safeEqual(suppliedOwnerCode, ownerSetupCode)) {
+      if (ownerSetupCode.length >= 32 && safeEqual(suppliedOwnerCode, ownerSetupCode)) {
         const owner = await pool.query("SELECT uid FROM users WHERE role='owner' LIMIT 1");
         if (owner.rowCount) return res.status(409).json({ error: 'Аккаунт владельца уже создан. Код создателя больше не действует.' });
         role = 'owner';
@@ -281,9 +282,11 @@ function createAuth({ app, io }) {
     }
   });
 
-  async function findContactsByPhones(actor, phones) {
+  async function findContactsByPhones(actor, phones, sourceIp = '') {
     if (!actor || !Array.isArray(phones)) return [];
-    if (!allowRequest('phone-search:' + actor.uid, 10, 60000)) throw new Error('Слишком много поисковых запросов. Подождите минуту.');
+    if (!allowRequest('phone-search:' + actor.uid, 10, 60000) || !allowRequest('phone-search-ip:' + String(sourceIp), 30, 60000)) {
+      throw new Error('Слишком много поисковых запросов. Подождите минуту.');
+    }
     const normalized = Array.from(new Set(phones.map(normalizePhone).filter(phone => /^\+[1-9]\d{7,14}$/.test(phone)))).slice(0, 200);
     if (!normalized.length) return [];
     const result = await pool.query(
