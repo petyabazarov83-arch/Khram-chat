@@ -1420,336 +1420,312 @@
     });
 
     // ==========================================
-    // WEBRTC И ЗВОНКИ (Адаптировано под смартфоны и ПК)
-    // ==========================================
+    // WEBRTC: стабильная передача аудио/видео между участниками
     let peerConnections = {};
     let localStream = null;
     let screenStream = null;
     let incomingOfferData = null;
-    let callVideoDevices = [];
-    let currentCallDeviceIndex = 0;
+    let rtcIceServers = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' }
+    ];
+    const pendingIceCandidates = {};
+    const remoteStreams = {};
+    const iceConfigReady = fetch('/api/ice-config')
+      .then(response => response.ok ? response.json() : null)
+      .then(config => {
+        if (config && Array.isArray(config.iceServers) && config.iceServers.length) {
+          rtcIceServers = config.iceServers;
+        }
+      })
+      .catch(error => console.warn('Не удалось получить ICE-конфигурацию:', error));
 
     const callModal = document.getElementById('call-modal');
     const localVideo = document.getElementById('local-video');
     const videoGrid = document.getElementById('video-grid');
-
     const toggleMicBtn = document.getElementById('toggle-mic-btn');
     const toggleCamBtn = document.getElementById('toggle-cam-btn');
     const acceptCallBtn = document.getElementById('accept-call-btn');
     const shareScreenBtn = document.getElementById('share-screen-btn');
 
-    toggleMicBtn.addEventListener('click', () => {
-      if (localStream) {
-        const audioTrack = localStream.getAudioTracks()[0];
-        if (audioTrack) {
-          audioTrack.enabled = !audioTrack.enabled;
-          toggleMicBtn.textContent = audioTrack.enabled ? '🎤 Вкл' : '🎤 Выкл';
-          toggleMicBtn.classList.toggle('off', !audioTrack.enabled);
-        }
+    function setLocalPreview(stream) {
+      if (!localVideo) return;
+      localVideo.autoplay = true;
+      localVideo.playsInline = true;
+      localVideo.muted = true;
+      localVideo.srcObject = stream;
+      localVideo.play().catch(() => {});
+    }
+
+    async function initLocalStream() {
+      await iceConfigReady;
+      if (localStream && localStream.getTracks().some(track => track.readyState === 'live')) return localStream;
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      } catch (mediaError) {
+        // Если камера недоступна, не блокируем хотя бы голосовой звонок.
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        console.warn('Камера недоступна; звонок запущен только со звуком:', mediaError);
       }
+      setLocalPreview(localStream);
+      return localStream;
+    }
+
+    toggleMicBtn.addEventListener('click', () => {
+      const track = localStream?.getAudioTracks()[0];
+      if (!track) return;
+      track.enabled = !track.enabled;
+      toggleMicBtn.textContent = track.enabled ? '🎤 Вкл' : '🎤 Выкл';
+      toggleMicBtn.classList.toggle('off', !track.enabled);
     });
 
     toggleCamBtn.addEventListener('click', () => {
-      if (localStream) {
-        const videoTrack = localStream.getVideoTracks()[0];
-        if (videoTrack) {
-          videoTrack.enabled = !videoTrack.enabled;
-          toggleCamBtn.textContent = videoTrack.enabled ? '📷 Вкл' : '📷 Выкл';
-          toggleCamBtn.classList.toggle('off', !videoTrack.enabled);
-        }
-      }
+      const track = localStream?.getVideoTracks()[0];
+      if (!track) return alert('Камера сейчас недоступна.');
+      track.enabled = !track.enabled;
+      toggleCamBtn.textContent = track.enabled ? '📷 Вкл' : '📷 Выкл';
+      toggleCamBtn.classList.toggle('off', !track.enabled);
     });
 
-    // ИСПРАВЛЕННАЯ СМЕНА КАМЕРЫ ВО ВРЕМЯ ЗВОНКА
+    async function replaceOutgoingVideoTrack(nextTrack) {
+      const senders = Object.values(peerConnections)
+        .flatMap(pc => pc.getSenders())
+        .filter(sender => sender.track?.kind === 'video' ||
+          (!sender.track && sender.transport && sender));
+      await Promise.all(senders.map(sender => sender.replaceTrack(nextTrack)));
+    }
+
     document.getElementById('switch-cam-btn').addEventListener('click', async () => {
       if (!localStream) return;
-
+      const oldTrack = localStream.getVideoTracks()[0];
+      const currentSettings = oldTrack?.getSettings?.() || {};
+      const nextFacing = currentSettings.facingMode === 'environment' ? 'user' : 'environment';
+      let nextStream = null;
       try {
-        callVideoDevices = await getCameraDevices();
-        
-        let newStream;
-        const oldVideoTrack = localStream.getVideoTracks()[0];
-
-        // Определяем направление или устройство
-        let targetFacingMode = 'environment';
-        if (oldVideoTrack && oldVideoTrack.getSettings) {
-          const settings = oldVideoTrack.getSettings();
-          if (settings.facingMode === 'environment') {
-            targetFacingMode = 'user';
-          }
-        }
-
-        // 1. Полностью останавливаем текущий видеопоток
-        if (oldVideoTrack) {
-          oldVideoTrack.stop();
-          localStream.removeTrack(oldVideoTrack);
-        }
-
-        // 2. Пауза 200 мс для корректного освобождения оборудования ОС Android
-        await new Promise(resolve => setTimeout(resolve, 200));
-
-        // 3. Запрашиваем новую камеру с безопасным откатом
-        if (callVideoDevices.length >= 2) {
-          currentCallDeviceIndex = (currentCallDeviceIndex + 1) % callVideoDevices.length;
-          const nextDeviceId = callVideoDevices[currentCallDeviceIndex].deviceId;
+        const devices = (await navigator.mediaDevices.enumerateDevices())
+          .filter(device => device.kind === 'videoinput');
+        const currentId = currentSettings.deviceId;
+        const currentIndex = devices.findIndex(device => device.deviceId === currentId);
+        if (devices.length > 1) {
+          const nextDevice = devices[(currentIndex + 1 + devices.length) % devices.length];
           try {
-            newStream = await navigator.mediaDevices.getUserMedia({
-              video: { deviceId: { exact: nextDeviceId } }
+            nextStream = await navigator.mediaDevices.getUserMedia({
+              video: { deviceId: { exact: nextDevice.deviceId } }, audio: false
             });
-          } catch (err) {
-            newStream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: { ideal: targetFacingMode } }
-            });
+          } catch (deviceError) {
+            console.warn('Не удалось открыть выбранное устройство, пробую facingMode:', deviceError);
           }
-        } else {
-          newStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: targetFacingMode } }
+        }
+        if (!nextStream) {
+          nextStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: nextFacing } }, audio: false
           });
         }
-        
-        const newVideoTrack = newStream.getVideoTracks()[0];
-
-        // 4. Добавляем новый трек
-        localStream.addTrack(newVideoTrack);
-        localVideo.srcObject = localStream;
-
-        // 5. Обновляем WebRTC соединение
-        Object.values(peerConnections).forEach(pc => {
-          const senders = pc.getSenders();
-          const videoSender = senders.find(s => s.track && s.track.kind === 'video');
-          if (videoSender) {
-            videoSender.replaceTrack(newVideoTrack);
-          }
-        });
-      } catch (e) {
-        alert('Ошибка при переключении камеры: ' + (e.message || e));
-        
-        // Автоматическое восстановление работы видеопотока
-        try {
-          const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true });
-          const fallbackTrack = fallbackStream.getVideoTracks()[0];
-          localStream.addTrack(fallbackTrack);
-          localVideo.srcObject = localStream;
-        } catch (err) {}
+        const nextTrack = nextStream.getVideoTracks()[0];
+        if (!nextTrack) throw new Error('Браузер не вернул видеодорожку новой камеры.');
+        // Сначала переключаем отправителей и только потом освобождаем старую камеру.
+        await replaceOutgoingVideoTrack(nextTrack);
+        if (oldTrack) {
+          localStream.removeTrack(oldTrack);
+          oldTrack.stop();
+        }
+        localStream.addTrack(nextTrack);
+        nextStream.getAudioTracks().forEach(track => track.stop());
+        setLocalPreview(localStream);
+      } catch (error) {
+        nextStream?.getTracks().forEach(track => track.stop());
+        alert('Не удалось переключить камеру. Предыдущая камера оставлена включённой: ' + (error.message || error));
       }
     });
 
     shareScreenBtn.addEventListener('click', async () => {
-      const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-      
-      if (isMobile) {
-        return alert('Демонстрация экрана поддерживается только в браузерах на компьютерах и ноутбуках.');
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        return alert('Демонстрация экрана недоступна в этом браузере или соединении. Откройте ХРАМ по HTTPS на компьютере.');
       }
-
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-        return alert('Демонстрация экрана недоступна в вашем браузере.');
-      }
-
       if (!screenStream) {
         try {
-          screenStream = await navigator.mediaDevices.getDisplayMedia({
-            video: { cursor: "always" },
+          const capturedStream = await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: { ideal: 15, max: 30 } },
             audio: false
           });
-
-          const screenTrack = screenStream.getVideoTracks()[0];
-          localVideo.srcObject = screenStream;
-
-          Object.values(peerConnections).forEach(pc => {
-            const senders = pc.getSenders();
-            const videoSender = senders.find(s => s.track && s.track.kind === 'video');
-            if (videoSender) {
-              videoSender.replaceTrack(screenTrack);
-            }
-          });
-
+          const screenTrack = capturedStream.getVideoTracks()[0];
+          if (!screenTrack) throw new Error('Браузер не предоставил видеодорожку экрана.');
+          await replaceOutgoingVideoTrack(screenTrack);
+          screenStream = capturedStream;
+          setLocalPreview(screenStream);
           shareScreenBtn.textContent = '🖥 Стоп экран';
           shareScreenBtn.classList.add('danger');
-
-          screenTrack.onended = () => {
-            stopScreenSharing();
-          };
-        } catch (err) {
-          if (err.name !== 'NotAllowedError') {
-            alert('Не удалось запустить трансляцию экрана: ' + err.message);
+          screenTrack.addEventListener('ended', () => stopScreenSharing(), { once: true });
+        } catch (error) {
+          if (screenStream) await stopScreenSharing();
+          if (error.name !== 'NotAllowedError') {
+            alert('Не удалось запустить демонстрацию: ' + (error.message || error));
           }
         }
       } else {
-        stopScreenSharing();
+        await stopScreenSharing();
       }
     });
 
-    function stopScreenSharing() {
+    async function stopScreenSharing() {
+      const cameraTrack = localStream?.getVideoTracks()[0];
+      try {
+        if (cameraTrack) await replaceOutgoingVideoTrack(cameraTrack);
+      } catch (error) {
+        console.warn('Не удалось вернуть камеру в звонок:', error);
+      }
       if (screenStream) {
-        screenStream.getTracks().forEach(t => t.stop());
+        screenStream.getTracks().forEach(track => track.stop());
         screenStream = null;
       }
-
-      if (localStream) {
-        const videoTrack = localStream.getVideoTracks()[0];
-        localVideo.srcObject = localStream;
-
-        Object.values(peerConnections).forEach(pc => {
-          const senders = pc.getSenders();
-          const videoSender = senders.find(s => s.track && s.track.kind === 'video');
-          if (videoSender && videoTrack) {
-            videoSender.replaceTrack(videoTrack);
-          }
-        });
-      }
-
+      if (localStream) setLocalPreview(localStream);
       shareScreenBtn.textContent = '🖥️ Экран';
       shareScreenBtn.classList.remove('danger');
     }
 
-    async function initLocalStream() {
-      if (!localStream) {
-        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-        localVideo.srcObject = localStream;
+    async function flushIceCandidates(remoteUid, pc) {
+      const queued = pendingIceCandidates[remoteUid] || [];
+      pendingIceCandidates[remoteUid] = [];
+      for (const candidate of queued) {
+        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); }
+        catch (error) { console.warn('Не удалось применить ICE-кандидат:', error); }
       }
     }
 
     document.getElementById('start-call-btn').addEventListener('click', async () => {
       if (!currentChatUid) return;
-
-      await initLocalStream();
-      callModal.classList.add('active');
-      acceptCallBtn.style.display = 'none';
-
-      if (isCurrentGroup) {
-        const groupObj = myGroups.find(g => g.id === currentChatUid);
-        const members = groupObj ? groupObj.members : [];
-
-        for (const memberUid of members) {
-          if (memberUid !== myProfile.uid) {
-            const pc = createPeerConnection(memberUid);
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-
-            socket.emit('call-user', {
-              senderUid: myProfile.uid,
-              targetUid: memberUid,
-              isGroup: true,
-              offer: offer
-            });
-          }
+      try {
+        await initLocalStream();
+        callModal.classList.add('active');
+        acceptCallBtn.style.display = 'none';
+        const targets = isCurrentGroup
+          ? (myGroups.find(group => group.id === currentChatUid)?.members || []).filter(uid => uid !== myProfile.uid)
+          : [currentChatUid];
+        if (!targets.length) throw new Error('Не найдены участники звонка.');
+        for (const targetUid of targets) {
+          const pc = createPeerConnection(targetUid);
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          socket.emit('call-user', {
+            senderUid: myProfile.uid,
+            targetUid,
+            isGroup: isCurrentGroup,
+            offer: pc.localDescription
+          });
         }
-      } else {
-        const pc = createPeerConnection(currentChatUid);
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-
-        socket.emit('call-user', {
-          senderUid: myProfile.uid,
-          targetUid: currentChatUid,
-          isGroup: false,
-          offer: offer
-        });
+      } catch (error) {
+        alert('Не удалось начать звонок: ' + (error.message || error));
+        endCall(false);
       }
     });
 
-    socket.on('incoming-call', async (data) => {
+    socket.on('incoming-call', async data => {
+      if (!data?.fromUid || !data.offer) return;
       incomingOfferData = data;
-      
       if (customRingtone) {
         ringtoneAudio.loop = true;
         ringtoneAudio.play().catch(() => {});
       }
-
-      document.getElementById('call-username').textContent = `${data.fromName} (${data.isGroup ? 'Групповой входящий...' : 'Входящий...'})`;
+      document.getElementById('call-username').textContent =
+        `${data.fromName || 'Собеседник'} (${data.isGroup ? 'Групповой входящий...' : 'Входящий...'})`;
       acceptCallBtn.style.display = 'flex';
       callModal.classList.add('active');
     });
 
     acceptCallBtn.addEventListener('click', async () => {
+      if (!incomingOfferData) return;
       acceptCallBtn.style.display = 'none';
-
       ringtoneAudio.pause();
       ringtoneAudio.currentTime = 0;
-
-      await initLocalStream();
-
-      const pc = createPeerConnection(incomingOfferData.fromUid);
-      await pc.setRemoteDescription(new RTCSessionDescription(incomingOfferData.offer));
-
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-
-      socket.emit('make-answer', {
-        targetUid: incomingOfferData.fromUid,
-        isGroup: incomingOfferData.isGroup,
-        answer: answer
-      });
+      try {
+        await initLocalStream();
+        const remoteUid = incomingOfferData.fromUid;
+        const pc = createPeerConnection(remoteUid);
+        await pc.setRemoteDescription(new RTCSessionDescription(incomingOfferData.offer));
+        await flushIceCandidates(remoteUid, pc);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        socket.emit('make-answer', {
+          targetUid: remoteUid,
+          isGroup: incomingOfferData.isGroup,
+          answer: pc.localDescription
+        });
+        incomingOfferData = null;
+      } catch (error) {
+        alert('Не удалось принять звонок: ' + (error.message || error));
+        endCall(false);
+      }
     });
 
-    socket.on('call-answered', async (data) => {
-      const pc = peerConnections[data.fromUid];
-      if (pc) {
+    socket.on('call-answered', async data => {
+      const pc = data?.fromUid ? peerConnections[data.fromUid] : null;
+      if (!pc || !data.answer) return;
+      try {
         await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+        await flushIceCandidates(data.fromUid, pc);
+      } catch (error) {
+        console.error('Ошибка установки ответа WebRTC:', error);
       }
     });
 
-    socket.on('ice-candidate', async (data) => {
+    socket.on('ice-candidate', async data => {
+      if (!data?.fromUid || !data.candidate) return;
       const pc = peerConnections[data.fromUid];
-      if (pc && data.candidate) {
+      if (!pc || !pc.remoteDescription) {
+        pendingIceCandidates[data.fromUid] = pendingIceCandidates[data.fromUid] || [];
+        pendingIceCandidates[data.fromUid].push(data.candidate);
+        return;
+      }
+      try {
         await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+      } catch (error) {
+        console.warn('Ошибка ICE-кандидата:', error);
       }
     });
 
-    document.getElementById('end-call-btn').addEventListener('click', endCall);
+    document.getElementById('end-call-btn').addEventListener('click', () => endCall(true));
 
-    socket.on('call-ended', (data) => {
-      if (data.fromUid && peerConnections[data.fromUid]) {
-        removeRemoteVideo(data.fromUid);
+    socket.on('call-ended', data => {
+      if (data?.fromUid && peerConnections[data.fromUid]) {
         peerConnections[data.fromUid].close();
         delete peerConnections[data.fromUid];
+        delete pendingIceCandidates[data.fromUid];
+        removeRemoteVideo(data.fromUid);
       }
-      if (Object.keys(peerConnections).length === 0) {
-        endCall();
-      }
+      if (!Object.keys(peerConnections).length) endCall(false);
     });
 
-    function endCall() {
+    function endCall(notifyPeer = true) {
       ringtoneAudio.pause();
       ringtoneAudio.currentTime = 0;
-
       if (screenStream) stopScreenSharing();
-
-      socket.emit('end-call', { targetUid: currentChatUid, isGroup: isCurrentGroup });
-
+      if (notifyPeer && currentChatUid) {
+        socket.emit('end-call', { targetUid: currentChatUid, isGroup: isCurrentGroup });
+      }
+      Object.values(peerConnections).forEach(pc => pc.close());
       Object.keys(peerConnections).forEach(uid => {
-        peerConnections[uid].close();
         removeRemoteVideo(uid);
+        delete pendingIceCandidates[uid];
       });
       peerConnections = {};
-
+      Object.keys(remoteStreams).forEach(uid => delete remoteStreams[uid]);
       if (localStream) {
         localStream.getTracks().forEach(track => track.stop());
         localStream = null;
       }
-
+      if (localVideo) localVideo.srcObject = null;
       callModal.classList.remove('active');
     }
 
     function createPeerConnection(remoteUid) {
-      if (peerConnections[remoteUid]) {
-        return peerConnections[remoteUid];
-      }
-
-      const pc = new RTCPeerConnection({
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' }
-        ]
-      });
-
+      if (peerConnections[remoteUid]) return peerConnections[remoteUid];
+      const pc = new RTCPeerConnection({ iceServers: rtcIceServers });
       peerConnections[remoteUid] = pc;
-
+      pendingIceCandidates[remoteUid] = pendingIceCandidates[remoteUid] || [];
       if (localStream) {
         localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
       }
-
-      pc.onicecandidate = (event) => {
+      pc.onicecandidate = event => {
         if (event.candidate) {
           socket.emit('ice-candidate', {
             targetUid: remoteUid,
@@ -1758,46 +1734,56 @@
           });
         }
       };
-
-      pc.ontrack = (event) => {
-        addRemoteVideo(remoteUid, event.streams[0]);
+      pc.ontrack = event => {
+        let stream = event.streams && event.streams[0];
+        if (!stream) {
+          stream = remoteStreams[remoteUid] || new MediaStream();
+          remoteStreams[remoteUid] = stream;
+          if (!stream.getTracks().some(track => track.id === event.track.id)) {
+            stream.addTrack(event.track);
+          }
+        } else {
+          remoteStreams[remoteUid] = stream;
+        }
+        addRemoteVideo(remoteUid, stream);
       };
-
+      pc.onconnectionstatechange = () => {
+        console.info('WebRTC connection', remoteUid, pc.connectionState);
+      };
+      pc.oniceconnectionstatechange = () => {
+        console.info('WebRTC ICE', remoteUid, pc.iceConnectionState);
+      };
       return pc;
     }
 
     function addRemoteVideo(remoteUid, stream) {
+      if (!stream) return;
       let card = document.getElementById(`video-card-${remoteUid}`);
       if (!card) {
         card = document.createElement('div');
         card.className = 'video-card';
         card.id = `video-card-${remoteUid}`;
-
         const video = document.createElement('video');
         video.autoplay = true;
-        video.playsinline = true;
-        video.srcObject = stream;
-
-        let name = 'Собеседник';
-        const foundContact = contacts.find(c => c.uid === remoteUid);
-        if (foundContact) name = foundContact.name;
-
+        video.playsInline = true;
+        video.muted = false;
+        const name = contacts.find(contact => contact.uid === remoteUid)?.name || 'Собеседник';
         const label = document.createElement('div');
         label.className = 'user-label';
         label.textContent = name;
-
         card.appendChild(video);
         card.appendChild(label);
         videoGrid.appendChild(card);
-      } else {
-        const video = card.querySelector('video');
-        if (video) video.srcObject = stream;
       }
+      const video = card.querySelector('video');
+      if (video && video.srcObject !== stream) video.srcObject = stream;
+      if (video) video.play().catch(error => console.warn('Автовоспроизведение удалённого потока заблокировано:', error));
     }
 
     function removeRemoteVideo(remoteUid) {
       const card = document.getElementById(`video-card-${remoteUid}`);
       if (card) card.remove();
+      delete remoteStreams[remoteUid];
     }
 
     function escapeHTML(str) {
