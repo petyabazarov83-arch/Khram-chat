@@ -1690,6 +1690,8 @@
         await circleHiddenVideo.play();
       } catch (error) {
         circleStream = previousStream;
+        circleHiddenVideo.srcObject = previousStream || null;
+        if (previousStream) await circleHiddenVideo.play().catch(() => {});
         nextStream.getTracks().forEach(track => track.stop());
         throw error;
       }
@@ -2206,10 +2208,13 @@
           if (document.fullscreenElement) document.exitFullscreen?.();
           else card.requestFullscreen?.().catch(() => {});
         };
-        video.addEventListener('dblclick', expandVideo);
-        video.addEventListener('click', () => {
-          if (window.matchMedia('(max-width: 767px)').matches) expandVideo();
-        });
+        if (!video.dataset.expandBound) {
+          video.dataset.expandBound = '1';
+          video.addEventListener('dblclick', expandVideo);
+          video.addEventListener('click', () => {
+            if (window.matchMedia('(max-width: 767px)').matches) expandVideo();
+          });
+        }
       }
     }
 
