@@ -128,6 +128,28 @@ const chatStore = auth.pool ? createChatStore(auth.pool, objectStorage) : null;
 const BOT_UID = 'bot-assistant';
 
 io.on('connection', (socket) => {
+  socket.userData = socket.authUser || null;
+
+  async function canRelaySignal(data, payloadField) {
+    if (!socket.authUser || !chatStore || !data || typeof data !== 'object') return false;
+    const targetUid = String(data.targetUid || '');
+    if (!(await chatStore.canSignalTarget(socket.authUser, targetUid))) return false;
+    const now = Date.now();
+    const window = socket.data.signalWindow;
+    if (!window || now - window.startedAt >= 10000) {
+      socket.data.signalWindow = { startedAt: now, count: 1 };
+    } else {
+      window.count += 1;
+      if (window.count > 30) return false;
+    }
+    if (payloadField && data[payloadField] != null) {
+      try {
+        if (Buffer.byteLength(JSON.stringify(data[payloadField]), 'utf8') > 100000) return false;
+      } catch { return false; }
+    }
+    return true;
+  }
+
   socket.on('register', async () => {
     if (!socket.authUser || !chatStore) {
       socket.emit('auth-error', { error: 'Требуется подтверждённый вход.' });
@@ -285,62 +307,53 @@ io.on('connection', (socket) => {
     }
   });
 
-  // WebRTC Сигналинг
-  socket.on('call-user', (data) => {
-    const senderUid = socket.userData ? socket.userData.uid : data.senderUid;
-    const senderName = socket.userData ? socket.userData.username : 'Пользователь';
-
-    io.to(data.targetUid).emit('incoming-call', {
-      fromUid: senderUid,
-      fromName: senderName,
+  // WebRTC Сигналинг: отправитель определяется только серверной сессией.
+  socket.on('call-user', async (data) => {
+    if (!(await canRelaySignal(data, 'offer'))) return;
+    io.to(String(data.targetUid)).emit('incoming-call', {
+      fromUid: socket.authUser.uid,
+      fromName: socket.authUser.username,
       offer: data.offer,
-      isGroup: data.isGroup,
-      targetUid: data.targetUid
+      isGroup: Boolean(data.isGroup),
+      targetUid: String(data.targetUid)
     });
   });
 
-  socket.on('make-answer', (data) => {
-    const fromUid = socket.userData ? socket.userData.uid : '';
-    io.to(data.targetUid).emit('call-answered', {
-      fromUid: fromUid,
+  socket.on('make-answer', async (data) => {
+    if (!(await canRelaySignal(data, 'answer'))) return;
+    io.to(String(data.targetUid)).emit('call-answered', {
+      fromUid: socket.authUser.uid,
       answer: data.answer
     });
   });
 
-  socket.on('ice-candidate', (data) => {
-    const fromUid = socket.userData ? socket.userData.uid : '';
-    io.to(data.targetUid).emit('ice-candidate', {
-      fromUid: fromUid,
+  socket.on('ice-candidate', async (data) => {
+    if (!(await canRelaySignal(data, 'candidate'))) return;
+    io.to(String(data.targetUid)).emit('ice-candidate', {
+      fromUid: socket.authUser.uid,
       candidate: data.candidate
     });
   });
 
-  // ДОБАВЛЕНО: Обработка события смены камеры во время WebRTC звонка
-  socket.on('switch-camera-offer', (data) => {
-    const fromUid = socket.userData ? socket.userData.uid : '';
-    if (data && data.targetUid) {
-      io.to(data.targetUid).emit('switch-camera-offer', {
-        fromUid: fromUid,
-        offer: data.offer
-      });
-    }
+  socket.on('switch-camera-offer', async (data) => {
+    if (!(await canRelaySignal(data, 'offer'))) return;
+    io.to(String(data.targetUid)).emit('switch-camera-offer', {
+      fromUid: socket.authUser.uid,
+      offer: data.offer
+    });
   });
 
-  socket.on('switch-camera-answer', (data) => {
-    const fromUid = socket.userData ? socket.userData.uid : '';
-    if (data && data.targetUid) {
-      io.to(data.targetUid).emit('switch-camera-answer', {
-        fromUid: fromUid,
-        answer: data.answer
-      });
-    }
+  socket.on('switch-camera-answer', async (data) => {
+    if (!(await canRelaySignal(data, 'answer'))) return;
+    io.to(String(data.targetUid)).emit('switch-camera-answer', {
+      fromUid: socket.authUser.uid,
+      answer: data.answer
+    });
   });
 
-  socket.on('end-call', (data) => {
-    const fromUid = socket.userData ? socket.userData.uid : '';
-    if (data.targetUid) {
-      io.to(data.targetUid).emit('call-ended', { fromUid });
-    }
+  socket.on('end-call', async (data) => {
+    if (!(await canRelaySignal(data))) return;
+    io.to(String(data.targetUid)).emit('call-ended', { fromUid: socket.authUser.uid });
   });
 
   socket.on('disconnect', () => {
