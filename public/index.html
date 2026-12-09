@@ -1674,6 +1674,7 @@
       try {
         nextStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: !switching });
       } catch (firstError) {
+        if (deviceId) throw firstError;
         nextStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: !switching });
       }
       const nextVideoTrack = nextStream.getVideoTracks()[0];
@@ -2201,9 +2202,13 @@
       if (video) {
         video.play().catch(error => console.warn('Автовоспроизведение удалённого потока заблокировано:', error));
         video.title = 'Дважды нажмите, чтобы развернуть видео или демонстрацию экрана';
-        video.addEventListener('dblclick', () => {
+        const expandVideo = () => {
           if (document.fullscreenElement) document.exitFullscreen?.();
           else card.requestFullscreen?.().catch(() => {});
+        };
+        video.addEventListener('dblclick', expandVideo);
+        video.addEventListener('click', () => {
+          if (window.matchMedia('(max-width: 767px)').matches) expandVideo();
         });
       }
     }
