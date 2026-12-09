@@ -1,0 +1,179 @@
+const crypto = require('crypto');
+const { Pool } = require('pg');
+
+function normalizePhone(value) {
+  return String(value || '').replace(/[^\d+]/g, '');
+}
+function safeEqual(a, b) {
+  const left = Buffer.from(String(a || ''));
+  const right = Buffer.from(String(b || ''));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+function createAuth({ app, io }) {
+  const pool = process.env.DATABASE_URL ? new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+    max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000
+  }) : null;
+  const jwtSecret = process.env.AUTH_JWT_SECRET;
+  const adminPhone = normalizePhone(process.env.ADMIN_PHONE);
+  const twilioReady = Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
+  const authEnabled = Boolean(pool && jwtSecret && twilioReady);
+  const testLoginEnabled = Boolean(pool && jwtSecret && process.env.TEST_ACCOUNT_CODE);
+  const requestWindows = new Map();
+
+  async function initialize() {
+    if (!pool) return;
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS users (' +
+      'id BIGSERIAL PRIMARY KEY, uid TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, ' +
+      "username TEXT NOT NULL DEFAULT 'Путник', avatar TEXT NOT NULL DEFAULT '', " +
+      "role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','owner','test')), " +
+      'created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());' +
+      'CREATE UNIQUE INDEX IF NOT EXISTS users_single_owner ON users (role) WHERE role = \\'owner\\';' +
+      'CREATE TABLE IF NOT EXISTS auth_audit (' +
+      'id BIGSERIAL PRIMARY KEY, actor_uid TEXT, action TEXT NOT NULL, target_uid TEXT, ' +
+      "details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());'
+    );
+  }
+  function signToken(user) {
+    const now = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const payload = Buffer.from(JSON.stringify({ sub: user.uid, role: user.role, iat: now, exp: now + 2592000 })).toString('base64url');
+    const body = header + '.' + payload;
+    const signature = crypto.createHmac('sha256', jwtSecret).update(body).digest('base64url');
+    return body + '.' + signature;
+  }
+  function verifyToken(token) {
+    if (!jwtSecret || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const body = parts[0] + '.' + parts[1];
+    const expected = crypto.createHmac('sha256', jwtSecret).update(body).digest('base64url');
+    if (!safeEqual(parts[2], expected)) return null;
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      return payload.sub && payload.exp > Math.floor(Date.now() / 1000) ? payload : null;
+    } catch { return null; }
+  }
+  function publicUser(row) {
+    return { uid: row.uid, username: row.username, avatar: row.avatar || '', phone: row.phone || '', role: row.role };
+  }
+  async function issueSession(res, row) {
+    await pool.query('INSERT INTO auth_audit (actor_uid, action, target_uid) VALUES ($1,$2,$3)', [row.uid, 'login', row.uid]);
+    res.set('Cache-Control', 'no-store');
+    res.json({ token: signToken(row), user: publicUser(row) });
+  }
+  async function twilioRequest(action, body) {
+    const sid = process.env.TWILIO_ACCOUNT_SID;
+    const auth = Buffer.from(sid + ':' + process.env.TWILIO_AUTH_TOKEN).toString('base64');
+    const url = 'https://verify.twilio.com/v2/Services/' + process.env.TWILIO_VERIFY_SERVICE_SID + '/' + action;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: 'Basic ' + auth, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(body)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.message || 'SMS-провайдер отклонил запрос.');
+      error.status = response.status === 429 ? 429 : 502;
+      throw error;
+    }
+    return data;
+  }
+  function allowRequest(key, max, windowMs) {
+    const now = Date.now();
+    const item = requestWindows.get(key);
+    if (!item || now - item.startedAt >= windowMs) {
+      requestWindows.set(key, { startedAt: now, count: 1 });
+      return true;
+    }
+    item.count += 1;
+    return item.count <= max;
+  }
+
+  app.get('/api/auth/config', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ enabled: authEnabled, smsEnabled: authEnabled, testLoginEnabled });
+  });
+  app.post('/api/auth/request-code', async (req, res) => {
+    if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
+    const phone = normalizePhone(req.body && req.body.phone);
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({ error: 'Введите номер в международном формате, например +79990000000.' });
+    if (!allowRequest(req.ip + ':' + phone, 3, 600000)) return res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
+    try {
+      await twilioRequest('Verifications', { To: phone, Channel: 'sms' });
+      res.json({ ok: true, message: 'SMS-код отправлен.' });
+    } catch (error) { res.status(error.status || 502).json({ error: error.message }); }
+  });
+  app.post('/api/auth/verify-code', async (req, res) => {
+    if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
+    const phone = normalizePhone(req.body && req.body.phone);
+    const code = String(req.body && req.body.code || '').trim();
+    if (!/^\+[1-9]\d{7,14}$/.test(phone) || !/^\d{4,10}$/.test(code)) return res.status(400).json({ error: 'Проверьте номер и SMS-код.' });
+    if (!allowRequest(req.ip + ':' + phone + ':verify', 8, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
+    try {
+      const verification = await twilioRequest('VerificationCheck', { To: phone, Code: code });
+      if (verification.status !== 'approved') return res.status(401).json({ error: 'Неверный или просроченный код.' });
+      const isOwnerNumber = adminPhone && phone === adminPhone;
+      const found = await pool.query('SELECT * FROM users WHERE phone = $1', [phone]);
+      let row = found.rows[0];
+      if (isOwnerNumber) {
+        const owner = await pool.query("SELECT uid, phone FROM users WHERE role = 'owner' LIMIT 1");
+        if (owner.rows[0] && owner.rows[0].phone !== phone) return res.status(409).json({ error: 'Аккаунт создателя уже закреплён за другим номером. Нужна ручная проверка.' });
+        if (row) {
+          const updated = await pool.query("UPDATE users SET role='owner', updated_at=NOW() WHERE uid=$1 RETURNING *", [row.uid]);
+          row = updated.rows[0];
+        } else {
+          const created = await pool.query("INSERT INTO users (uid,phone,username,role) VALUES ($1,$2,$3,'owner') RETURNING *", ['user-' + crypto.randomUUID(), phone, 'Создатель ХРАМ']);
+          row = created.rows[0];
+        }
+      } else if (!row) {
+        const created = await pool.query("INSERT INTO users (uid,phone,username,role) VALUES ($1,$2,$3,'user') RETURNING *", ['user-' + crypto.randomUUID(), phone, 'Путник']);
+        row = created.rows[0];
+      }
+      await issueSession(res, row);
+    } catch (error) {
+      console.error('Ошибка проверки SMS:', error.message);
+      res.status(error.status || 500).json({ error: error.message || 'Не удалось проверить код.' });
+    }
+  });
+  app.post('/api/auth/test-login', async (req, res) => {
+    if (!testLoginEnabled) return res.status(404).json({ error: 'Тестовый вход не включён.' });
+    if (!safeEqual(req.body && req.body.code, process.env.TEST_ACCOUNT_CODE)) return res.status(401).json({ error: 'Неверный код тестового аккаунта.' });
+    try {
+      let result = await pool.query("SELECT * FROM users WHERE uid='khram-test-account' LIMIT 1");
+      let row = result.rows[0];
+      if (!row) {
+        result = await pool.query("INSERT INTO users (uid,username,role) VALUES ('khram-test-account','Тестовый аккаунт','test') RETURNING *");
+        row = result.rows[0];
+      }
+      await issueSession(res, row);
+    } catch (error) { console.error('Ошибка тестового входа:', error.message); res.status(500).json({ error: 'Не удалось открыть тестовый аккаунт.' }); }
+  });
+  app.get('/api/auth/me', async (req, res) => {
+    const payload = verifyToken((req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+    if (!payload) return res.status(401).json({ error: 'Сессия недействительна.' });
+    try {
+      const result = await pool.query('SELECT * FROM users WHERE uid=$1', [payload.sub]);
+      if (!result.rows[0]) return res.status(401).json({ error: 'Аккаунт не найден.' });
+      res.set('Cache-Control', 'no-store');
+      res.json({ user: publicUser(result.rows[0]) });
+    } catch { res.status(500).json({ error: 'Не удалось загрузить профиль.' }); }
+  });
+
+  io.use(async (socket, next) => {
+    if (!authEnabled) return next();
+    const payload = verifyToken(socket.handshake.auth && socket.handshake.auth.token);
+    if (!payload) return next(new Error('AUTH_REQUIRED'));
+    try {
+      const result = await pool.query('SELECT * FROM users WHERE uid=$1', [payload.sub]);
+      if (!result.rows[0]) return next(new Error('AUTH_REQUIRED'));
+      socket.authUser = publicUser(result.rows[0]);
+      socket.userData = socket.authUser;
+      next();
+    } catch { next(new Error('AUTH_UNAVAILABLE')); }
+  });
+  return { initialize, authEnabled, testLoginEnabled, pool };
+}
+module.exports = { createAuth };
