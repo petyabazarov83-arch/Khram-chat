@@ -30,8 +30,8 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 } // Лимит 50 МБ для стабильной загрузки с мобильных устройств
 });
 
-app.use(express.json({ limit: '500mb' }));
-app.use(express.urlencoded({ limit: '500mb', extended: true }));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ limit: '64kb', extended: true }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.use('/uploads', express.static(uploadDir));
@@ -84,7 +84,7 @@ app.post('/upload', (req, res) => auth.httpAuth(req, res, () => {
 }));
 
 const io = new Server(server, {
-  maxHttpBufferSize: 5e8, // 500 MB
+  maxHttpBufferSize: 2e6, // 2 MB; media files use the authenticated upload route
   pingTimeout: 120000,
   pingInterval: 25000,
   cors: {
