@@ -1158,7 +1158,10 @@
 
   <script src="/socket.io/socket.io.js"></script>
   <script>
-    const socket = io();
+    const socket = io({ auth: { token: localStorage.getItem('khram_token') || '' } });
+    socket.on('connect_error', (error) => {
+      if (error && error.message === 'AUTH_REQUIRED') location.replace('/login.html');
+    });
 
     let myProfile = {
       uid: localStorage.getItem('khram_uid') || ('khram-user-' + Math.random().toString(36).substring(2, 8)),
