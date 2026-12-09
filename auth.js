@@ -22,6 +22,7 @@ function createAuth({ app, io }) {
   const ownerPhoneReady = /^\+[1-9]\d{7,14}$/.test(adminPhone);
   const testLoginEnabled = Boolean(pool && jwtReady && typeof process.env.TEST_ACCOUNT_CODE === 'string' && process.env.TEST_ACCOUNT_CODE.length >= 24);
   const authEnabled = Boolean(pool && jwtReady && twilioReady && ownerPhoneReady);
+  const sessionAuthEnabled = Boolean(pool && jwtReady && (authEnabled || testLoginEnabled));
   const requireAuth = process.env.REQUIRE_AUTH === 'true';
   const requestWindows = new Map();
 
@@ -106,7 +107,7 @@ function createAuth({ app, io }) {
 
   app.get('/api/auth/config', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ enabled: authEnabled, smsEnabled: authEnabled, testLoginEnabled });
+    res.json({ enabled: sessionAuthEnabled, smsEnabled: authEnabled, testLoginEnabled });
   });
   app.post('/api/auth/request-code', async (req, res) => {
     if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
@@ -175,7 +176,7 @@ function createAuth({ app, io }) {
   });
 
   async function httpAuth(req, res, next) {
-    if (!authEnabled) return res.status(503).json({ error: 'Авторизация ещё не настроена.' });
+    if (!sessionAuthEnabled) return res.status(503).json({ error: 'Авторизация ещё не настроена.' });
     const payload = verifyToken((req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
     if (!payload) return res.status(401).json({ error: 'Требуется подтверждённый вход.' });
     try {
@@ -199,7 +200,7 @@ function createAuth({ app, io }) {
   });
 
   io.use(async (socket, next) => {
-    if (!authEnabled) return requireAuth ? next(new Error('AUTH_NOT_CONFIGURED')) : next();
+    if (!sessionAuthEnabled) return requireAuth ? next(new Error('AUTH_NOT_CONFIGURED')) : next();
     const payload = verifyToken(socket.handshake.auth && socket.handshake.auth.token);
     if (!payload) return next(new Error('AUTH_REQUIRED'));
     try {
@@ -210,6 +211,6 @@ function createAuth({ app, io }) {
       next();
     } catch { next(new Error('AUTH_UNAVAILABLE')); }
   });
-  return { initialize, authEnabled, testLoginEnabled, pool, httpAuth };
+  return { initialize, authEnabled, sessionAuthEnabled, testLoginEnabled, pool, httpAuth };
 }
 module.exports = { createAuth };
