@@ -33,7 +33,12 @@ function createAuth({ app, io }) {
       "CREATE UNIQUE INDEX IF NOT EXISTS users_single_owner ON users (role) WHERE role = 'owner';" +
       'CREATE TABLE IF NOT EXISTS auth_audit (' +
       'id BIGSERIAL PRIMARY KEY, actor_uid TEXT, action TEXT NOT NULL, target_uid TEXT, ' +
-      "details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());'
+      "details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());" +
+      "CREATE TABLE IF NOT EXISTS chat_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_uid TEXT NOT NULL REFERENCES users(uid), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());" +
+      "CREATE TABLE IF NOT EXISTS group_members (group_id TEXT NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE, user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT 'member', PRIMARY KEY (group_id,user_uid));" +
+      "CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_uid TEXT NOT NULL REFERENCES users(uid), target_uid TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, payload JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), edited_at TIMESTAMPTZ);" +
+      "CREATE INDEX IF NOT EXISTS messages_chat_created ON messages (chat_id,created_at);" +
+      "CREATE TABLE IF NOT EXISTS hidden_chats (user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, chat_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_uid,chat_id));"
     );
   }
   function signToken(user) {
