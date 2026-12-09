@@ -1489,9 +1489,12 @@
 
     async function replaceOutgoingVideoTrack(nextTrack) {
       const senders = Object.values(peerConnections)
-        .flatMap(pc => pc.getSenders())
-        .filter(sender => sender.track?.kind === 'video' ||
-          (!sender.track && sender.transport && sender));
+        .flatMap(pc => pc.getTransceivers()
+          .filter(transceiver =>
+            transceiver.sender.track?.kind === 'video' ||
+            transceiver.receiver.track?.kind === 'video'
+          )
+          .map(transceiver => transceiver.sender));
       await Promise.all(senders.map(sender => sender.replaceTrack(nextTrack)));
     }
 
@@ -1543,8 +1546,9 @@
         return alert('Демонстрация экрана недоступна в этом браузере или соединении. Откройте ХРАМ по HTTPS на компьютере.');
       }
       if (!screenStream) {
+        let capturedStream = null;
         try {
-          const capturedStream = await navigator.mediaDevices.getDisplayMedia({
+          capturedStream = await navigator.mediaDevices.getDisplayMedia({
             video: { frameRate: { ideal: 15, max: 30 } },
             audio: false
           });
@@ -1557,6 +1561,9 @@
           shareScreenBtn.classList.add('danger');
           screenTrack.addEventListener('ended', () => stopScreenSharing(), { once: true });
         } catch (error) {
+          if (capturedStream && capturedStream !== screenStream) {
+            capturedStream.getTracks().forEach(track => track.stop());
+          }
           if (screenStream) await stopScreenSharing();
           if (error.name !== 'NotAllowedError') {
             alert('Не удалось запустить демонстрацию: ' + (error.message || error));
