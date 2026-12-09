@@ -174,7 +174,7 @@ function createAuth({ app, io }) {
 
   async function httpAuth(req, res, next) {
     if (!authEnabled) return res.status(503).json({ error: 'Авторизация ещё не настроена.' });
-    const payload = verifyToken((req.headers.authorization || '').replace(/^Bearer\\s+/i, ''));
+    const payload = verifyToken((req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
     if (!payload) return res.status(401).json({ error: 'Требуется подтверждённый вход.' });
     try {
       const result = await pool.query('SELECT * FROM users WHERE uid=$1', [payload.sub]);
@@ -188,7 +188,7 @@ function createAuth({ app, io }) {
     const username = String(req.body && req.body.username || '').trim();
     const avatar = String(req.body && req.body.avatar || '');
     if (username.length < 2 || username.length > 40) return res.status(400).json({ error: 'Имя должно содержать от 2 до 40 символов.' });
-    if (avatar.length > 250000 || (avatar && !/^data:image\\/(png|jpeg|webp|gif);base64,/.test(avatar))) return res.status(400).json({ error: 'Недопустимый формат или размер аватара.' });
+    if (avatar.length > 250000 || (avatar && !/^data:image\/(png|jpeg|webp|gif);base64,/.test(avatar))) return res.status(400).json({ error: 'Недопустимый формат или размер аватара.' });
     try {
       const result = await pool.query('UPDATE users SET username=$1, avatar=$2, updated_at=NOW() WHERE uid=$3 RETURNING *', [username, avatar, req.authUser.uid]);
       res.set('Cache-Control', 'no-store');
