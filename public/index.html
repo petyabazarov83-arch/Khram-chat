@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Храм</title>
 
   <!-- Подключение PWA Manifest и Client Script для приложений -->
@@ -313,6 +313,230 @@
         display: flex !important;
         z-index: 1 !important;
       }
+    }
+
+    /* Адаптивная раскладка: размеры задаются в CSS-пикселях, а не физических пикселях экрана. */
+    html, body {
+      min-width: 320px;
+      min-height: 100%;
+      overscroll-behavior: none;
+    }
+    #app {
+      width: 100%;
+      min-width: 0;
+      min-height: 0;
+      height: 100vh;
+      height: 100dvh;
+      height: -webkit-fill-available;
+    }
+    header, .nav-tabs, .page, #chat-window-modal,
+    #messages, #controls, .input-row {
+      min-width: 0;
+    }
+    .page { min-height: 0; }
+    #messages {
+      overscroll-behavior: contain;
+      overflow-wrap: anywhere;
+      -webkit-overflow-scrolling: touch;
+    }
+    .msg { max-width: min(88%, 720px); }
+    #controls {
+      padding: 8px 10px max(8px, env(safe-area-inset-bottom));
+    }
+    #input {
+      min-width: 0;
+      width: 100%;
+    }
+    button, .btn-icon, .call-btn, input, select, textarea {
+      touch-action: manipulation;
+    }
+    .call-btn {
+      min-height: 40px;
+      white-space: nowrap;
+    }
+    .video-grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+      min-height: 0;
+    }
+    .video-card {
+      aspect-ratio: 4 / 3;
+      height: auto;
+      min-height: 0;
+      max-height: min(52dvh, 520px);
+    }
+    .video-card video { display: block; }
+    .audio-player-wrapper { width: min(280px, 72vw); }
+    .audio-player-wrapper audio { min-width: 0; }
+    .modal, #record-modal, #call-modal {
+      padding-top: max(12px, env(safe-area-inset-top));
+      padding-bottom: max(12px, env(safe-area-inset-bottom));
+    }
+
+    @media (max-width: 767px) {
+      #app {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        height: 100dvh;
+        max-width: none;
+      }
+      #main-header {
+        flex: 0 0 auto;
+        padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+      }
+      .nav-tabs { flex: 0 0 auto; }
+      .tab-btn {
+        min-height: 44px;
+        padding: 10px 6px;
+        font-size: clamp(12px, 3.4vw, 14px);
+      }
+      .page {
+        flex: 1 1 0;
+        width: 100%;
+        margin: 0;
+      }
+      #chat-window-modal {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        max-width: 100%;
+      }
+      #chat-header {
+        flex: 0 0 auto;
+        gap: 6px;
+        padding: 8px max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left));
+      }
+      #chat-header > div:nth-child(2) { min-width: 0; flex: 1; }
+      #active-chat-title {
+        display: block;
+        max-width: 38vw;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: clamp(13px, 3.8vw, 16px);
+      }
+      #chat-header > div:last-child {
+        gap: 4px !important;
+        flex: 0 0 auto;
+      }
+      #chat-header .btn-icon {
+        width: clamp(32px, 9vw, 38px);
+        height: clamp(32px, 9vw, 38px);
+        font-size: 14px;
+      }
+      #start-call-btn {
+        min-height: 36px;
+        padding: 7px 9px;
+        font-size: 12px;
+      }
+      #messages {
+        padding: 10px max(8px, env(safe-area-inset-left));
+        gap: 8px;
+      }
+      .msg {
+        max-width: 90%;
+        padding: 8px 10px;
+        font-size: 14px;
+      }
+      .input-row { gap: 4px; }
+      .input-row .btn-icon {
+        width: clamp(32px, 9vw, 38px);
+        height: clamp(32px, 9vw, 38px);
+        font-size: 15px;
+      }
+      #input {
+        flex: 1 1 70px;
+        padding: 10px 9px;
+        font-size: 16px;
+      }
+      #audio-timer {
+        font-size: 10px;
+        margin-left: 0;
+      }
+      .call-controls {
+        width: 100%;
+        gap: 6px;
+        margin-top: 8px;
+        padding: 0 max(4px, env(safe-area-inset-left));
+      }
+      .call-controls .call-btn {
+        flex: 1 1 auto;
+        justify-content: center;
+        min-width: 0;
+        padding: 9px 10px;
+        font-size: 12px;
+      }
+      .video-grid {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+        gap: 7px;
+        padding: 6px;
+      }
+      .video-card { max-height: 42dvh; border-radius: 10px; }
+      #call-user-info {
+        max-width: 100%;
+        font-size: 15px !important;
+        margin-bottom: 4px !important;
+      }
+      #call-username {
+        overflow-wrap: anywhere;
+      }
+      #circle-modal-video {
+        width: min(78vw, 340px);
+        height: min(78vw, 340px);
+      }
+    }
+
+    @media (min-width: 768px) {
+      #app {
+        display: grid;
+        grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+        grid-template-rows: auto auto minmax(0, 1fr);
+        flex-direction: initial;
+        width: 100%;
+        max-width: 1600px;
+        height: 100dvh;
+        margin: 0 auto;
+        border-left: 1px solid var(--border-color);
+        border-right: 1px solid var(--border-color);
+      }
+      #main-header {
+        position: static;
+        grid-column: 1;
+        grid-row: 1;
+        width: auto;
+        min-height: 58px;
+      }
+      .nav-tabs {
+        position: static;
+        grid-column: 1;
+        grid-row: 2;
+        width: auto;
+      }
+      #chats-page, #profile-page, #settings-page {
+        grid-column: 1;
+        grid-row: 3;
+        width: 100% !important;
+        margin: 0;
+        border-right: 1px solid var(--border-color);
+      }
+      #chat-window-modal {
+        position: relative !important;
+        inset: auto;
+        grid-column: 2;
+        grid-row: 1 / 4;
+        width: auto !important;
+        height: 100%;
+        min-width: 0;
+        display: none !important;
+        z-index: 1 !important;
+      }
+      #chat-window-modal.active {
+        display: flex !important;
+      }
+      #chat-header { flex: 0 0 auto; }
+      #messages { flex: 1 1 0; }
+      #controls { flex: 0 0 auto; }
     }
   </style>
 </head>
@@ -1298,7 +1522,7 @@
     const circleCtx = circleCanvas.getContext('2d');
     const circleHiddenVideo = document.createElement('video');
     circleHiddenVideo.autoplay = true;
-    circleHiddenVideo.playsinline = true;
+    circleHiddenVideo.playsInline = true;
     circleHiddenVideo.muted = true;
 
     let circleCanvasAnimFrame = null;
