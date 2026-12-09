@@ -94,201 +94,169 @@ const io = new Server(server, {
 });
 
 const users = new Map();
-const groups = new Map();
-const messageHistory = new Map();
-
+const { createChatStore } = require('./chatStore');
 const auth = createAuth({ app, io });
-
+const chatStore = auth.pool ? createChatStore(auth.pool) : null;
 
 const BOT_UID = 'bot-assistant';
 
 io.on('connection', (socket) => {
-
-  socket.on('register', (profile) => {
-    if (!profile || !profile.uid) return;
-    const trustedProfile = socket.authUser || profile;
-    socket.userData = trustedProfile;
-    users.set(socket.id, trustedProfile);
-    socket.join(trustedProfile.uid);
-
-    groups.forEach((group, groupId) => {
-      if (group.members && group.members.includes(profile.uid)) {
-        socket.join(groupId);
-      }
-    });
-
-    broadcastOnlineUsers();
+  socket.on('register', async () => {
+    if (!socket.authUser || !chatStore) {
+      socket.emit('auth-error', { error: 'Требуется подтверждённый вход.' });
+      socket.disconnect(true);
+      return;
+    }
+    const profile = socket.authUser;
+    socket.userData = profile;
+    users.set(socket.id, profile);
+    socket.join(profile.uid);
+    try {
+      const myGroups = await chatStore.getGroups(profile);
+      for (const group of myGroups) socket.join(group.id);
+      socket.emit('my-groups', myGroups);
+      broadcastOnlineUsers();
+    } catch (error) {
+      console.error('Не удалось загрузить группы пользователя:', error.message);
+      socket.emit('chat-error', { error: 'Не удалось загрузить список групп.' });
+    }
   });
 
   socket.on('chat message', async (msg) => {
-    if (!msg || !msg.targetUid) return;
-    if (socket.authUser) {
-      msg.senderUid = socket.authUser.uid;
-      msg.senderName = socket.authUser.username;
-    }
-
-    if (!msg.id) {
-      msg.id = 'msg-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
-    }
-
-    const chatId = msg.isGroup ? msg.targetUid : (
-      [msg.senderUid, msg.targetUid].sort().join('_')
-    );
-
-    if (!messageHistory.has(chatId)) {
-      messageHistory.set(chatId, []);
-    }
-    const history = messageHistory.get(chatId);
-    
-    if (!history.some(m => m.id === msg.id)) {
-      history.push(msg);
-      if (history.length > 500) history.shift();
-    }
-
-    if (msg.targetUid === BOT_UID) {
-      io.to(msg.senderUid).emit('chat message', msg);
-
-      try {
-        const answer = await generateBotResponse(msg.content, history.slice(-16));
-        const botReply = {
-          id: 'bot-msg-' + Date.now(),
-          senderUid: BOT_UID,
-          senderName: 'ИИ Помощник 🤖',
-          targetUid: msg.senderUid,
-          isGroup: false,
-          type: 'text',
-          content: answer,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        };
-        history.push(botReply);
-        if (history.length > 500) history.shift();
-        io.to(msg.senderUid).emit('chat message', botReply);
-      } catch (error) {
-        console.error('Ошибка ИИ-помощника:', error.message);
-        io.to(msg.senderUid).emit('chat message', {
-          id: 'bot-error-' + Date.now(),
-          senderUid: BOT_UID,
-          senderName: 'ИИ Помощник 🤖',
-          targetUid: msg.senderUid,
-          isGroup: false,
-          type: 'text',
-          content: 'Не удалось получить ответ от ИИ. Проверьте подключение и настройки сервера.',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        });
+    const actor = socket.authUser;
+    if (!actor || !chatStore || !msg || !msg.targetUid) return;
+    try {
+      const saved = await chatStore.saveMessage(actor, msg);
+      const message = saved.message;
+      if (message.targetUid === BOT_UID && !message.isGroup) {
+        io.to(actor.uid).emit('chat message', message);
+        try {
+          const history = await chatStore.getHistory(actor, BOT_UID, false);
+          const answer = await generateBotResponse(message.content, history.slice(-16));
+          const botReply = {
+            id: 'bot-msg-' + require('crypto').randomUUID(),
+            senderUid: BOT_UID,
+            senderName: 'ИИ Помощник 🤖',
+            targetUid: actor.uid,
+            isGroup: false,
+            type: 'text',
+            content: answer,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          };
+          await chatStore.saveBotReply(actor, botReply);
+          io.to(actor.uid).emit('chat message', botReply);
+        } catch (error) {
+          console.error('Ошибка ответа ИИ-помощника:', error.message);
+          io.to(actor.uid).emit('chat message', {
+            id: 'bot-error-' + Date.now(),
+            senderUid: BOT_UID,
+            senderName: 'ИИ Помощник 🤖',
+            targetUid: actor.uid,
+            isGroup: false,
+            type: 'text',
+            content: 'Не удалось получить ответ. Попробуйте позже.',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          });
+        }
+        return;
       }
-      return;
-    }
-
-    if (msg.isGroup) {
-      io.to(msg.targetUid).emit('chat message', msg);
-    } else {
-      io.to(msg.targetUid).emit('chat message', msg);
-      io.to(msg.senderUid).emit('chat message', msg);
-    }
-  });
-
-  // НОВЫЕ СОБЫТИЯ: Редактирование и Удаление сообщений на сервере
-  socket.on('edit-message', (data) => {
-    if (!data || !data.msgId || !data.targetUid) return;
-    const chatId = data.isGroup ? data.targetUid : [data.senderUid, data.targetUid].sort().join('_');
-    const history = messageHistory.get(chatId) || [];
-    const msg = history.find(m => m.id === data.msgId);
-    if (msg) {
-      msg.content = data.newContent;
-      msg.edited = true;
-    }
-
-    const payload = { msgId: data.msgId, newContent: data.newContent, chatId: data.isGroup ? data.targetUid : data.senderUid };
-    if (data.isGroup) {
-      io.to(data.targetUid).emit('message-edited', payload);
-    } else {
-      io.to(data.targetUid).emit('message-edited', { ...payload, chatId: data.senderUid });
-      io.to(data.senderUid).emit('message-edited', { ...payload, chatId: data.targetUid });
-    }
-  });
-
-  socket.on('delete-message', (data) => {
-    if (!data || !data.msgId || !data.targetUid) return;
-    const chatId = data.isGroup ? data.targetUid : [data.senderUid, data.targetUid].sort().join('_');
-    if (messageHistory.has(chatId)) {
-      const history = messageHistory.get(chatId).filter(m => m.id !== data.msgId);
-      messageHistory.set(chatId, history);
-    }
-
-    const payload = { msgId: data.msgId };
-    if (data.isGroup) {
-      io.to(data.targetUid).emit('message-deleted', payload);
-    } else {
-      io.to(data.targetUid).emit('message-deleted', payload);
-      io.to(data.senderUid).emit('message-deleted', payload);
-    }
-  });
-
-  socket.on('get-chat-history', (data) => {
-    if (!data || !data.targetUid || !data.myUid) return;
-    const chatId = data.isGroup ? data.targetUid : (
-      [data.myUid, data.targetUid].sort().join('_')
-    );
-    const history = messageHistory.get(chatId) || [];
-    socket.emit('chat-history', { chatId, targetUid: data.targetUid, history });
-  });
-
-  socket.on('create-group', (groupData) => {
-    const groupId = 'group-' + Math.random().toString(36).substring(2, 9);
-    const ownerUid = socket.authUser ? socket.authUser.uid : groupData.ownerUid;
-    const members = Array.from(new Set([...(groupData.members || []), ownerUid]));
-
-    const newGroup = {
-      id: groupId,
-      name: groupData.name || 'Новая группа',
-      members: members,
-      ownerUid: ownerUid
-    };
-
-    groups.set(groupId, newGroup);
-
-    for (const [sId, uProfile] of users.entries()) {
-      if (members.includes(uProfile.uid)) {
-        const memberSocket = io.sockets.sockets.get(sId);
-        if (memberSocket) memberSocket.join(groupId);
+      if (message.isGroup) {
+        io.to(message.targetUid).emit('chat message', message);
+      } else {
+        io.to(message.targetUid).emit('chat message', message);
+        io.to(actor.uid).emit('chat message', message);
       }
+    } catch (error) {
+      socket.emit('chat-error', { error: error.message || 'Не удалось сохранить сообщение.' });
     }
-
-    io.to(groupId).emit('group-created', newGroup);
   });
 
-  socket.on('delete-chat', (data) => {
-    if (data.isGroup) {
-      const chatId = data.chatId;
-      groups.delete(chatId);
-      messageHistory.delete(chatId);
-      io.to(chatId).emit('chat-deleted', { chatId, isGroup: true });
-    } else {
-      const chatId = [data.userUid, data.chatId].sort().join('_');
-      messageHistory.delete(chatId);
-      socket.emit('chat-deleted', { chatId: data.chatId, isGroup: false });
+  socket.on('edit-message', async (data) => {
+    const actor = socket.authUser;
+    if (!actor || !chatStore) return;
+    try {
+      const chatId = await chatStore.editMessage(actor, data);
+      if (!chatId) return;
+      const payload = { msgId: data.msgId, newContent: data.newContent, chatId: data.isGroup ? data.targetUid : actor.uid };
+      if (data.isGroup) {
+        io.to(data.targetUid).emit('message-edited', payload);
+      } else {
+        io.to(data.targetUid).emit('message-edited', { ...payload, chatId: actor.uid });
+        io.to(actor.uid).emit('message-edited', { ...payload, chatId: data.targetUid });
+      }
+    } catch (error) {
+      socket.emit('chat-error', { error: 'Не удалось отредактировать сообщение.' });
+    }
+  });
+
+  socket.on('delete-message', async (data) => {
+    const actor = socket.authUser;
+    if (!actor || !chatStore) return;
+    try {
+      const chatId = await chatStore.deleteMessage(actor, data);
+      if (!chatId) return;
+      if (data.isGroup) {
+        io.to(data.targetUid).emit('message-deleted', { msgId: data.msgId });
+      } else {
+        io.to(data.targetUid).emit('message-deleted', { msgId: data.msgId });
+        io.to(actor.uid).emit('message-deleted', { msgId: data.msgId });
+      }
+    } catch (error) {
+      socket.emit('chat-error', { error: 'Не удалось удалить сообщение.' });
+    }
+  });
+
+  socket.on('get-chat-history', async (data) => {
+    const actor = socket.authUser;
+    if (!actor || !chatStore || !data || !data.targetUid) return;
+    try {
+      const history = await chatStore.getHistory(actor, String(data.targetUid), Boolean(data.isGroup));
+      const chatId = data.isGroup ? String(data.targetUid) : [actor.uid, String(data.targetUid)].sort().join('_');
+      socket.emit('chat-history', { chatId, targetUid: data.targetUid, history });
+    } catch (error) {
+      socket.emit('chat-history', { chatId: data.targetUid, targetUid: data.targetUid, history: [], error: error.message });
+    }
+  });
+
+  socket.on('create-group', async (groupData) => {
+    const actor = socket.authUser;
+    if (!actor || !chatStore) return;
+    try {
+      const newGroup = await chatStore.createGroup(actor, groupData || {});
+      for (const uid of newGroup.members) {
+        io.in(uid).socketsJoin(newGroup.id);
+        io.to(uid).emit('group-created', newGroup);
+      }
+    } catch (error) {
+      socket.emit('chat-error', { error: error.message || 'Не удалось создать группу.' });
+    }
+  });
+
+  socket.on('delete-chat', async (data) => {
+    const actor = socket.authUser;
+    if (!actor || !chatStore || !data || !data.chatId) return;
+    try {
+      if (data.isGroup) {
+        const deleted = await chatStore.deleteGroup(actor, String(data.chatId));
+        if (deleted) io.to(String(data.chatId)).emit('chat-deleted', { chatId: data.chatId, isGroup: true });
+      } else {
+        await chatStore.hideDirectChat(actor, String(data.chatId));
+        socket.emit('chat-deleted', { chatId: data.chatId, isGroup: false });
+      }
+    } catch (error) {
+      socket.emit('chat-error', { error: 'Не удалось удалить чат.' });
     }
   });
 
   socket.on('sync-contacts', (phones) => {
-    if (!Array.isArray(phones)) return;
+    if (!socket.authUser || !Array.isArray(phones)) return;
     const matchedContacts = [];
-    const cleanPhones = phones.map(p => String(p).replace(/\D/g, ''));
-
-    users.forEach((profile) => {
-      if (profile.phone) {
-        const userCleanPhone = String(profile.phone).replace(/\D/g, '');
-        if (userCleanPhone && cleanPhones.includes(userCleanPhone)) {
-          matchedContacts.push({
-            uid: profile.uid,
-            name: profile.username,
-            avatar: profile.avatar,
-            phone: profile.phone
-          });
-        }
+    const cleanPhones = phones.map(phone => String(phone).replace(/\D/g, ''));
+    users.forEach(profile => {
+      if (profile.phone && cleanPhones.includes(String(profile.phone).replace(/\D/g, ''))) {
+        matchedContacts.push({ uid: profile.uid, name: profile.username, avatar: profile.avatar, phone: profile.phone });
       }
     });
-
     socket.emit('contacts-synced', matchedContacts);
   });
 
