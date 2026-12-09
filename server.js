@@ -98,7 +98,7 @@ const groups = new Map();
 const messageHistory = new Map();
 
 const auth = createAuth({ app, io });
-auth.initialize().catch(error => console.error('Не удалось инициализировать базу аккаунтов:', error.message));
+
 
 const BOT_UID = 'bot-assistant';
 
@@ -419,6 +419,9 @@ async function generateBotResponse(userText, history = []) {
 }
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-  console.log(`Сервер ХРАМ запущен на порту ${PORT}`);
+auth.initialize().then(() => {
+  server.listen(PORT, () => console.log(`Сервер ХРАМ запущен на порту ${PORT}`));
+}).catch(error => {
+  console.error('Не удалось инициализировать базу аккаунтов:', error.message);
+  process.exit(1);
 });
