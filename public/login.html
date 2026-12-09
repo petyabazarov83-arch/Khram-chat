@@ -18,5 +18,5 @@ $('send-code').onclick=async()=>{currentPhone=$('phone').value.trim();$('send-co
 $('verify-code').onclick=async()=>{$('verify-code').disabled=true;try{enter(await post('/api/auth/verify-code',{phone:currentPhone,code:$('code').value.trim()}));}catch(e){status(e.message);}finally{$('verify-code').disabled=false;}};
 $('back').onclick=()=>{$('code-step').classList.add('hidden');$('phone-step').classList.remove('hidden');status('');};
 $('test-login').onclick=async()=>{$('test-login').disabled=true;try{enter(await post('/api/auth/test-login',{code:$('test-code').value}));}catch(e){status(e.message);}finally{$('test-login').disabled=false;}};
-fetch('/api/auth/config',{cache:'no-store'}).then(r=>r.json()).then(c=>{if(!c.enabled){status('Вход ещё не активирован. Серверу нужны база данных, SMS-провайдер и секрет сессий.');$('send-code').disabled=true;}if(c.testLoginEnabled)$('test-step').classList.remove('hidden');}).catch(()=>status('Не удалось связаться с сервером.'));
+fetch('/api/auth/config',{cache:'no-store'}).then(r=>r.json()).then(c=>{if(!c.smsEnabled){status('Вход по SMS пока не настроен.');$('send-code').disabled=true;}if(c.testLoginEnabled)$('test-step').classList.remove('hidden');}).catch(()=>status('Не удалось связаться с сервером.'));
 </script></body></html>
