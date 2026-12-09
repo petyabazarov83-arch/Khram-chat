@@ -114,6 +114,11 @@ function createAuth({ app, io }) {
   }
   function allowRequest(key, max, windowMs) {
     const now = Date.now();
+    if (requestWindows.size > 5000) {
+      for (const [storedKey, stored] of requestWindows) {
+        if (now - stored.startedAt > windowMs * 2) requestWindows.delete(storedKey);
+      }
+    }
     const item = requestWindows.get(key);
     if (!item || now - item.startedAt >= windowMs) {
       requestWindows.set(key, { startedAt: now, count: 1 });
