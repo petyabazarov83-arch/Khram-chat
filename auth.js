@@ -116,11 +116,11 @@ function createAuth({ app, io }) {
   app.post('/api/auth/request-code', async (req, res) => {
     if (!authEnabled) return res.status(503).json({ error: 'Вход по SMS ещё не настроен на сервере.' });
     const phone = normalizePhone(req.body && req.body.phone);
-    if (!/^\\+[1-9]\\d{7,14}$/.test(phone)) return res.status(400).json({ error: 'Введите номер в международном формате, например +79990000000.' });
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) return res.status(400).json({ error: 'Введите номер в международном формате, например +79990000000.' });
     if (!allowRequest(req.ip + ':' + phone, 3, 600000)) return res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
     try {
       const result = await smsAeroRequest('mobile-id/send', {
-        number: phone.replace(/^\\+/, ''),
+        number: phone.replace(/^\+/, ''),
         sign: process.env.SMSAERO_SIGN
       });
       const providerId = result.data && result.data.id;
@@ -146,7 +146,7 @@ function createAuth({ app, io }) {
       pendingVerifications.delete(requestId);
       return res.status(400).json({ error: 'Запрос подтверждения истёк. Запросите новый SMS-код.' });
     }
-    if (!/^\\d{4,10}$/.test(code)) return res.status(400).json({ error: 'Введите код из SMS.' });
+    if (!/^\d{4,10}$/.test(code)) return res.status(400).json({ error: 'Введите код из SMS.' });
     if (!allowRequest(req.ip + ':' + requestId + ':verify', 8, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
     try {
       const verification = await smsAeroRequest('mobile-id/verify', {
