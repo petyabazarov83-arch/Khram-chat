@@ -123,6 +123,12 @@ function createChatStore(pool, objectStorage = null) {
     return { id: groupId, name, members, ownerUid: actor.uid };
   }
 
+  async function canSignalTarget(actor, targetUid) {
+    if (!actor || !targetUid || typeof targetUid !== 'string' || targetUid.length > 180 || targetUid === actor.uid) return false;
+    const result = await pool.query('SELECT 1 FROM users WHERE uid=$1 LIMIT 1', [targetUid]);
+    return result.rowCount > 0;
+  }
+
   async function getGroups(actor) {
     const result = await pool.query(
       'SELECT g.id,g.name,g.owner_uid,ARRAY_AGG(gm.user_uid ORDER BY gm.user_uid) AS members FROM chat_groups g JOIN group_members gm ON gm.group_id=g.id WHERE EXISTS (SELECT 1 FROM group_members mine WHERE mine.group_id=g.id AND mine.user_uid=$1) GROUP BY g.id ORDER BY g.created_at DESC',
@@ -150,6 +156,6 @@ function createChatStore(pool, objectStorage = null) {
     await pool.query('INSERT INTO hidden_chats (user_uid,chat_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [actor.uid, directChatId(actor.uid, otherUid)]);
   }
 
-  return { saveMessage, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, deleteGroup, hideDirectChat };
+  return { saveMessage, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, deleteGroup, hideDirectChat, canSignalTarget };
 }
 module.exports = { createChatStore };
