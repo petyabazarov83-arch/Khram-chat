@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
+const { createAuth } = require('./auth');
 
 const app = express();
 const server = http.createServer(app);
@@ -96,15 +97,19 @@ const users = new Map();
 const groups = new Map();
 const messageHistory = new Map();
 
+const auth = createAuth({ app, io });
+auth.initialize().catch(error => console.error('Не удалось инициализировать базу аккаунтов:', error.message));
+
 const BOT_UID = 'bot-assistant';
 
 io.on('connection', (socket) => {
 
   socket.on('register', (profile) => {
     if (!profile || !profile.uid) return;
-    socket.userData = profile;
-    users.set(socket.id, profile);
-    socket.join(profile.uid);
+    const trustedProfile = socket.authUser || profile;
+    socket.userData = trustedProfile;
+    users.set(socket.id, trustedProfile);
+    socket.join(trustedProfile.uid);
 
     groups.forEach((group, groupId) => {
       if (group.members && group.members.includes(profile.uid)) {
@@ -117,6 +122,10 @@ io.on('connection', (socket) => {
 
   socket.on('chat message', async (msg) => {
     if (!msg || !msg.targetUid) return;
+    if (socket.authUser) {
+      msg.senderUid = socket.authUser.uid;
+      msg.senderName = socket.authUser.username;
+    }
 
     if (!msg.id) {
       msg.id = 'msg-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
@@ -226,13 +235,14 @@ io.on('connection', (socket) => {
 
   socket.on('create-group', (groupData) => {
     const groupId = 'group-' + Math.random().toString(36).substring(2, 9);
-    const members = Array.from(new Set([...(groupData.members || []), groupData.ownerUid]));
+    const ownerUid = socket.authUser ? socket.authUser.uid : groupData.ownerUid;
+    const members = Array.from(new Set([...(groupData.members || []), ownerUid]));
 
     const newGroup = {
       id: groupId,
       name: groupData.name || 'Новая группа',
       members: members,
-      ownerUid: groupData.ownerUid
+      ownerUid: ownerUid
     };
 
     groups.set(groupId, newGroup);
