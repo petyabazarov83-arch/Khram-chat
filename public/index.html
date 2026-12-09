@@ -2291,13 +2291,8 @@
               video: preferredConstraints, audio: false
             });
           } catch (retryError) {
-            try {
-              await restorePreviousCamera();
-            } catch (restoreError) {
-              console.error('Не удалось восстановить прежнюю камеру:', restoreError);
-              throw new Error('Не удалось включить новую камеру или восстановить предыдущую. Перезапустите видеозвонок.');
-            }
-            throw new Error('Телефон не разрешил переключить камеру. Предыдущая камера восстановлена.');
+            console.warn('Не удалось открыть новую камеру и после освобождения старой:', retryError);
+            throw new Error('Телефон не разрешил переключить камеру. Сейчас попробую восстановить предыдущую.');
           }
         }
 
