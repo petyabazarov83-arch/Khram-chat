@@ -140,9 +140,10 @@ io.on('connection', (socket) => {
       socket.data.signalWindow = { startedAt: now, count: 1 };
     } else {
       window.count += 1;
-      if (window.count > 30) return false;
+      if (window.count > 120) return false;
     }
-    if (payloadField && data[payloadField] != null) {
+    if (payloadField) {
+      if (!data[payloadField] || typeof data[payloadField] !== 'object') return false;
       try {
         if (Buffer.byteLength(JSON.stringify(data[payloadField]), 'utf8') > 100000) return false;
       } catch { return false; }
