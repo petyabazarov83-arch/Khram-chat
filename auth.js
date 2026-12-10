@@ -66,6 +66,8 @@ function createAuth({ app, io }) {
       + "CREATE TABLE IF NOT EXISTS time_capsules (id TEXT PRIMARY KEY, sender_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, target_uid TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, content TEXT NOT NULL, open_at TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','canceled')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
       + "CREATE TABLE IF NOT EXISTS chat_board_items (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, creator_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, creator_name TEXT NOT NULL, emoji TEXT NOT NULL DEFAULT '📌', title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', done BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
       + "CREATE INDEX IF NOT EXISTS chat_board_scope ON chat_board_items (chat_id,is_group,created_at);"
+      + "CREATE TABLE IF NOT EXISTS chat_chronicle (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, creator_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, creator_name TEXT NOT NULL, emoji TEXT NOT NULL DEFAULT '📖', kind TEXT NOT NULL DEFAULT 'memory' CHECK (kind IN ('memory','event','milestone')), title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', event_date DATE NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE INDEX IF NOT EXISTS chat_chronicle_scope ON chat_chronicle (chat_id,is_group,event_date,created_at);"
       + "CREATE INDEX IF NOT EXISTS time_capsules_due ON time_capsules (open_at) WHERE status='pending';"
     );
   }
