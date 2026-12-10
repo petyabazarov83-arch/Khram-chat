@@ -11,6 +11,7 @@ const { normalizeRoom } = require('./roomData');
 const { normalizeChatAtmosphere } = require('./chatAtmosphere');
 const { normalizeVoicePreferences } = require('./voicePreferences');
 const { normalizeCapsule } = require('./timeCapsule');
+const { normalizeBoardItem } = require('./boardItem');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -133,6 +134,27 @@ app.get('/readyz', async (req, res) => {
 
 const chatStore = auth.pool ? createChatStore(auth.pool, fileStorage) : null;
 
+async function canAccessFeatureChat(actorUid, targetUid, isGroup) {
+  if (!actorUid || !targetUid || targetUid.length > 180) return false;
+  if (isGroup) {
+    const result = await auth.pool.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [targetUid, actorUid]);
+    return result.rowCount > 0;
+  }
+  if (actorUid === targetUid) return false;
+  const result = await auth.pool.query('SELECT 1 FROM users WHERE uid=$1', [targetUid]);
+  return result.rowCount > 0;
+}
+
+function notifyBoardUpdated(actorUid, targetUid, isGroup) {
+  if (isGroup) {
+    io.to(targetUid).emit('board-updated', { chatId: targetUid, isGroup: true });
+  } else {
+    io.to(actorUid).emit('board-updated', { chatId: targetUid, isGroup: false });
+    io.to(targetUid).emit('board-updated', { chatId: actorUid, isGroup: false });
+  }
+}
+
+
 // Personal room: authenticated owner controls the content and visibility.
 app.get('/api/room', auth.httpAuth, async (req, res) => {
   try {
@@ -175,6 +197,98 @@ app.put('/api/room', auth.httpAuth, async (req, res) => {
 // Public room endpoint exposes only the owner's explicitly published room.
 
 
+
+
+app.get('/api/boards/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) {
+      return res.status(403).json({ error: 'Нет доступа к общей доске этого чата.' });
+    }
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'SELECT id,emoji,title,detail,done,creator_uid AS "creatorUid",creator_name AS "creatorName",created_at AS "createdAt" FROM chat_board_items WHERE chat_id=$1 AND is_group=$2 ORDER BY created_at ASC LIMIT 50',
+      [chatId, isGroup]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ items: result.rows });
+  } catch (error) {
+    console.error('Не удалось загрузить общую доску:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить общую доску.' });
+  }
+});
+
+app.post('/api/boards/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  let item;
+  try { item = normalizeBoardItem(req.body); }
+  catch (error) { return res.status(400).json({ error: error.message || 'Некорректная карточка.' }); }
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) {
+      return res.status(403).json({ error: 'Нет доступа к общей доске этого чата.' });
+    }
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const count = await auth.pool.query('SELECT COUNT(*)::int AS count FROM chat_board_items WHERE chat_id=$1 AND is_group=$2', [chatId, isGroup]);
+    if (count.rows[0].count >= 50) return res.status(429).json({ error: 'На одной доске может быть не более 50 карточек.' });
+    const id = crypto.randomUUID();
+    const result = await auth.pool.query(
+      'INSERT INTO chat_board_items (id,chat_id,is_group,creator_uid,creator_name,emoji,title,detail) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,emoji,title,detail,done,creator_uid AS "creatorUid",creator_name AS "creatorName",created_at AS "createdAt"',
+      [id, chatId, isGroup, req.authUser.uid, req.authUser.username, item.emoji, item.title, item.detail]
+    );
+    notifyBoardUpdated(req.authUser.uid, targetUid, isGroup);
+    res.status(201).json({ item: result.rows[0] });
+  } catch (error) {
+    console.error('Не удалось добавить карточку на доску:', error.message);
+    res.status(500).json({ error: 'Не удалось добавить карточку.' });
+  }
+});
+
+app.patch('/api/boards/:targetUid/:itemId', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const itemId = String(req.params.itemId || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  if (typeof req.body?.done !== 'boolean') return res.status(400).json({ error: 'Некорректное состояние карточки.' });
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) {
+      return res.status(403).json({ error: 'Нет доступа к общей доске этого чата.' });
+    }
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'UPDATE chat_board_items SET done=$1,updated_at=NOW() WHERE id=$2 AND chat_id=$3 AND is_group=$4 RETURNING id',
+      [req.body.done, itemId, chatId, isGroup]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Карточка не найдена.' });
+    notifyBoardUpdated(req.authUser.uid, targetUid, isGroup);
+    res.json({ updated: true });
+  } catch (error) {
+    console.error('Не удалось обновить карточку доски:', error.message);
+    res.status(500).json({ error: 'Не удалось обновить карточку.' });
+  }
+});
+
+app.delete('/api/boards/:targetUid/:itemId', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const itemId = String(req.params.itemId || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) {
+      return res.status(403).json({ error: 'Нет доступа к общей доске этого чата.' });
+    }
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'DELETE FROM chat_board_items b WHERE b.id=$1 AND b.chat_id=$2 AND b.is_group=$3 AND (b.creator_uid=$4 OR EXISTS (SELECT 1 FROM chat_groups g WHERE g.id=b.chat_id AND g.owner_uid=$4)) RETURNING b.id',
+      [itemId, chatId, isGroup, req.authUser.uid]
+    );
+    if (!result.rowCount) return res.status(403).json({ error: 'Удалить карточку может её автор или владелец группы.' });
+    notifyBoardUpdated(req.authUser.uid, targetUid, isGroup);
+    res.json({ deleted: true });
+  } catch (error) {
+    console.error('Не удалось удалить карточку доски:', error.message);
+    res.status(500).json({ error: 'Не удалось удалить карточку.' });
+  }
+});
 
 app.get('/api/capsules', auth.httpAuth, async (req, res) => {
   const targetUid = String(req.query.targetUid || '');
