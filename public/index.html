@@ -1204,6 +1204,7 @@
     </div>
 
     <div class="call-controls">
+      <button id="call-audio-unlock-btn" class="call-btn">🔊 Включить звук</button>
       <button id="toggle-mic-btn" class="call-btn">🎤 Вкл</button>
       <button id="toggle-cam-btn" class="call-btn">📷 Вкл</button>
       <button id="switch-cam-btn" class="call-btn">🔄 Камера</button>
@@ -2873,6 +2874,30 @@
 
     let activeGroupCallId = null;
     let incomingGroupCallId = null;
+    let activeDirectCallId = null;
+    let activeDirectCallTarget = null;
+    let activeCallDisplayName = 'Собеседник';
+    let callWaitInterval = null;
+
+    function stopCallWaitTimer() {
+      if (callWaitInterval) clearInterval(callWaitInterval);
+      callWaitInterval = null;
+    }
+
+    function startCallWaitTimer(displayName) {
+      stopCallWaitTimer();
+      const startedAt = Date.now();
+      activeCallDisplayName = displayName || 'Собеседник';
+      const update = () => {
+        const seconds = Math.min(80, Math.floor((Date.now() - startedAt) / 1000));
+        const mm = String(Math.floor(seconds / 60)).padStart(2, '0');
+        const ss = String(seconds % 60).padStart(2, '0');
+        document.getElementById('call-username').textContent =
+          `${activeCallDisplayName} · Ожидание ${mm}:${ss} / 01:20`;
+      };
+      update();
+      callWaitInterval = setInterval(update, 1000);
+    }
 
     async function createGroupPeerOffer(peerUid, groupId) {
       if (!activeGroupCallId || activeGroupCallId !== groupId || peerUid === myProfile.uid || peerConnections[peerUid]) return;
@@ -2966,10 +2991,14 @@
           return;
         }
         const targetUid = currentChatUid;
+        activeDirectCallId = 'call-' + (window.crypto?.randomUUID?.() || (Date.now() + '-' + Math.random().toString(36).slice(2)));
+        activeDirectCallTarget = targetUid;
+        startCallWaitTimer(contacts.find(contact => contact.uid === targetUid)?.name || 'Собеседник');
         const pc = createPeerConnection(targetUid);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         socket.emit('call-user', {
+          callId: activeDirectCallId,
           targetUid,
           isGroup: false,
           offer: pc.localDescription
@@ -2983,6 +3012,9 @@
     socket.on('incoming-call', async data => {
       if (!data?.fromUid || !data.offer) return;
       incomingOfferData = data;
+      activeDirectCallId = data.callId || null;
+      activeDirectCallTarget = data.fromUid;
+      startCallWaitTimer(data.fromName || 'Собеседник');
       if (customRingtone) {
         ringtoneAudio.loop = true;
         ringtoneAudio.play().catch(() => {});
@@ -3008,12 +3040,16 @@
         }
         if (!incomingOfferData) return;
         const remoteUid = incomingOfferData.fromUid;
+        activeDirectCallId = incomingOfferData.callId || activeDirectCallId;
+        activeDirectCallTarget = remoteUid;
+        stopCallWaitTimer();
         const pc = createPeerConnection(remoteUid);
         await pc.setRemoteDescription(new RTCSessionDescription(incomingOfferData.offer));
         await flushIceCandidates(remoteUid, pc);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         socket.emit('make-answer', {
+          callId: activeDirectCallId,
           targetUid: remoteUid,
           isGroup: false,
           answer: pc.localDescription
@@ -3031,6 +3067,10 @@
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
         await flushIceCandidates(data.fromUid, pc);
+        activeDirectCallId = data.callId || activeDirectCallId;
+        activeDirectCallTarget = data.fromUid;
+        stopCallWaitTimer();
+        document.getElementById('call-username').textContent = activeCallDisplayName + ' · Соединяем…';
       } catch (error) {
         console.error('Ошибка установки ответа WebRTC:', error);
       }
@@ -3054,6 +3094,8 @@
     document.getElementById('end-call-btn').addEventListener('click', () => endCall(true));
 
     socket.on('call-ended', data => {
+      if (data?.callId && activeDirectCallId && data.callId !== activeDirectCallId) return;
+      stopCallWaitTimer();
       if (data?.fromUid && peerConnections[data.fromUid]) {
         peerConnections[data.fromUid].close();
         delete peerConnections[data.fromUid];
@@ -3063,16 +3105,38 @@
       if (!Object.keys(peerConnections).length) endCall(false);
     });
 
+    socket.on('call-timeout', data => {
+      if (data?.callId && activeDirectCallId && data.callId !== activeDirectCallId) return;
+      stopCallWaitTimer();
+      endCall(false);
+    });
+
+    document.getElementById('call-audio-unlock-btn').addEventListener('click', async () => {
+      const videos = Array.from(videoGrid.querySelectorAll('.video-card:not(#local-video-card) video'));
+      for (const video of videos) {
+        video.muted = false;
+        try { await video.play(); } catch (error) { console.warn('Браузер пока блокирует звук звонка:', error); }
+      }
+    });
+
     function endCall(notifyPeer = true) {
+      stopCallWaitTimer();
       ringtoneAudio.pause();
       ringtoneAudio.currentTime = 0;
       if (screenStream) stopScreenSharing();
       if (activeGroupCallId) {
         if (notifyPeer) socket.emit('group-call-leave', { groupId: activeGroupCallId });
         activeGroupCallId = null;
-      } else if (notifyPeer && currentChatUid && !isCurrentGroup) {
-        socket.emit('end-call', { targetUid: currentChatUid, isGroup: false });
+      } else if (notifyPeer && activeDirectCallTarget) {
+        socket.emit('end-call', {
+          callId: activeDirectCallId,
+          targetUid: activeDirectCallTarget,
+          isGroup: false
+        });
       }
+      activeDirectCallId = null;
+      activeDirectCallTarget = null;
+      incomingOfferData = null;
       incomingGroupCallId = null;
       Object.values(peerConnections).forEach(pc => pc.close());
       Object.keys(peerConnections).forEach(uid => {
@@ -3121,9 +3185,18 @@
       };
       pc.onconnectionstatechange = () => {
         console.info('WebRTC connection', remoteUid, pc.connectionState);
+        if (pc.connectionState === 'connected') {
+          stopCallWaitTimer();
+          document.getElementById('call-username').textContent = activeCallDisplayName + ' · На связи';
+        } else if (pc.connectionState === 'failed') {
+          document.getElementById('call-username').textContent = 'Не удалось соединиться. Возможно, нужна TURN-связь.';
+        }
       };
       pc.oniceconnectionstatechange = () => {
         console.info('WebRTC ICE', remoteUid, pc.iceConnectionState);
+        if (pc.iceConnectionState === 'failed') {
+          document.getElementById('call-username').textContent = 'Сеть не пропускает прямое соединение. Нужен TURN-сервер.';
+        }
       };
       return pc;
     }
