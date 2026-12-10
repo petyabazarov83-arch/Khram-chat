@@ -1455,7 +1455,7 @@
         context.drawImage(image, 0, 0, width, height);
 
         let blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.82));
-        while (blob && blob.size > 220 * 1024 && Math.max(canvas.width, canvas.height) > 160) {
+        while (blob && blob.size > 165 * 1024 && Math.max(canvas.width, canvas.height) > 160) {
           const nextWidth = Math.max(1, Math.round(canvas.width * 0.8));
           const nextHeight = Math.max(1, Math.round(canvas.height * 0.8));
           const smaller = document.createElement('canvas');
@@ -1468,7 +1468,7 @@
           blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.76));
         }
         if (!blob) throw new Error('Не удалось преобразовать изображение.');
-        if (blob.size > 240 * 1024) throw new Error('Изображение слишком сложное. Попробуй выбрать фото поменьше.');
+        if (blob.size > 180 * 1024) throw new Error('Изображение слишком сложное. Попробуй выбрать фото поменьше.');
         return await readFileAsDataUrl(blob);
       } catch (error) {
         throw new Error(error.message || 'Не удалось обработать изображение.');
