@@ -228,13 +228,118 @@
       .khram-room-secondary{background:transparent;border:1px solid var(--border-color);color:var(--text-main)}
       .khram-room-status{font-size:12px;line-height:1.5;color:var(--text-muted);min-height:18px}
       @media(max-width:480px){.khram-room-overlay{padding:8px}.khram-room-dialog{max-height:calc(100dvh - 16px);padding:14px}.khram-room-pin-editor{grid-template-columns:46px minmax(0,1fr)}}
+      .khram-atmosphere-overlay{display:none;position:fixed;inset:0;z-index:3100;background:rgba(0,0,0,.78);padding:16px;align-items:center;justify-content:center}
+      .khram-atmosphere-overlay.active{display:flex}
+      .khram-atmosphere-dialog{width:min(460px,100%);background:var(--bg-panel);border:1px solid var(--border-color);border-radius:18px;padding:18px;color:var(--text-main)}
+      .khram-atmosphere-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+      .khram-atmosphere-top h2{margin:0;color:var(--brand-color)}
+      .khram-atmosphere-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:16px 0}
+      .khram-atmosphere-choice{display:flex;align-items:center;gap:10px;min-height:58px;padding:10px;border:1px solid var(--border-color);border-radius:12px;background:var(--bg-main);color:var(--text-main);text-align:left}
+      .khram-atmosphere-choice span{font-size:22px}.khram-atmosphere-choice.active{border-color:var(--brand-color);box-shadow:inset 0 0 0 1px var(--brand-color)}
+      #messages.khram-atmosphere-ocean{background-color:#082f49;background-image:linear-gradient(145deg,rgba(8,47,73,.94),rgba(22,78,99,.92))}
+      #messages.khram-atmosphere-aurora{background-color:#172554;background-image:radial-gradient(ellipse at 20% 0%,rgba(45,212,191,.12),transparent 55%),linear-gradient(145deg,#172554,#312e81)}
+      #messages.khram-atmosphere-sunset{background-color:#431407;background-image:linear-gradient(145deg,rgba(67,20,7,.96),rgba(124,45,18,.9))}
+      #messages.khram-atmosphere-forest{background-color:#052e16;background-image:linear-gradient(145deg,rgba(5,46,22,.96),rgba(20,83,45,.9))}
+      @media(max-width:480px){.khram-atmosphere-overlay{padding:8px}.khram-atmosphere-dialog{padding:14px}.khram-atmosphere-options{gap:7px}}
+
     `;
     document.head.append(style);
+  }
+
+
+  function initChatAtmosphere() {
+    const header = document.getElementById('chat-header');
+    const messages = document.getElementById('messages');
+    if (!header || !messages || document.getElementById('khram-atmosphere-open')) return;
+
+    const button = make('button', 'btn-icon', '🌌');
+    button.type = 'button';
+    button.id = 'khram-atmosphere-open';
+    button.title = 'Атмосфера чата';
+    const bgButton = document.getElementById('bg-settings-btn');
+    if (bgButton && bgButton.parentElement) bgButton.insertAdjacentElement('afterend', button);
+    else header.append(button);
+
+    const overlay = make('div', 'khram-atmosphere-overlay');
+    overlay.id = 'khram-atmosphere-overlay';
+    const dialog = make('section', 'khram-atmosphere-dialog');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    const top = make('div', 'khram-atmosphere-top');
+    top.append(make('h2', '', 'Атмосфера чата'));
+    const close = make('button', 'khram-room-close', '✕');
+    close.type = 'button'; close.setAttribute('aria-label', 'Закрыть');
+    top.append(close); dialog.append(top);
+    const note = make('p', 'khram-room-muted', 'Оформление сохраняется только в твоём аккаунте и не меняет вид чата у собеседников.');
+    dialog.append(note);
+    const options = make('div', 'khram-atmosphere-options');
+    const labels = {
+      classic: ['⚫', 'Классика'],
+      ocean: ['🌊', 'Океан'],
+      aurora: ['🌌', 'Сияние'],
+      sunset: ['🌅', 'Закат'],
+      forest: ['🌲', 'Лес']
+    };
+    let activeChatId = null;
+    let selected = 'classic';
+    Object.entries(labels).forEach(([value, data]) => {
+      const choice = make('button', 'khram-atmosphere-choice');
+      choice.type = 'button'; choice.dataset.atmosphere = value;
+      choice.append(make('span', '', data[0]), make('strong', '', data[1]));
+      choice.addEventListener('click', async () => {
+        if (!activeChatId) return;
+        selected = value;
+        applyAtmosphere(value);
+        options.querySelectorAll('button').forEach(item => item.classList.toggle('active', item.dataset.atmosphere === value));
+        try {
+          await request('/api/chat-preferences/' + encodeURIComponent(activeChatId), {
+            method: 'PUT', body: JSON.stringify({ atmosphere: value })
+          });
+        } catch (error) {
+          status.textContent = error.message + ' Изменение пока действует только до перезагрузки.';
+        }
+      });
+      options.append(choice);
+    });
+    dialog.append(options);
+    const status = make('div', 'khram-room-status');
+    dialog.append(status);
+    overlay.append(dialog); document.body.append(overlay);
+
+    function applyAtmosphere(value) {
+      messages.classList.remove('khram-atmosphere-ocean','khram-atmosphere-aurora','khram-atmosphere-sunset','khram-atmosphere-forest');
+      if (value !== 'classic') messages.classList.add('khram-atmosphere-' + value);
+    }
+    async function loadForChat(uid) {
+      activeChatId = uid;
+      status.textContent = 'Загружаем оформление…';
+      try {
+        const data = await request('/api/chat-preferences/' + encodeURIComponent(uid));
+        selected = data.preferences && data.preferences.atmosphere || 'classic';
+        applyAtmosphere(selected);
+        options.querySelectorAll('button').forEach(item => item.classList.toggle('active', item.dataset.atmosphere === selected));
+        status.textContent = 'Оформление загружено.';
+      } catch (error) {
+        selected = 'classic'; applyAtmosphere(selected);
+        status.textContent = error.message;
+      }
+    }
+    button.addEventListener('click', () => {
+      if (!activeChatId) return;
+      overlay.classList.add('active');
+    });
+    close.addEventListener('click', () => overlay.classList.remove('active'));
+    overlay.addEventListener('click', event => { if (event.target === overlay) overlay.classList.remove('active'); });
+    window.addEventListener('khram:chat-open', event => {
+      if (event.detail && event.detail.uid) loadForChat(event.detail.uid);
+    });
+    window.addEventListener('khram:chat-close', () => { activeChatId = null; overlay.classList.remove('active'); });
   }
 
   function boot() {
     addStyles();
     initPersonalRoom();
+    initChatAtmosphere();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
