@@ -702,6 +702,11 @@ async function generateBotResponse(userText, history = []) {
 const PORT = process.env.PORT || 3000;
 auth.initialize().then(() => {
   server.listen(PORT, () => console.log(`Сервер ХРАМ запущен на порту ${PORT}`));
+  const capsuleTimer = setInterval(() => {
+    deliverDueCapsules().catch(error => console.error('Не удалось доставить послания во времени:', error.message));
+  }, 30000);
+  capsuleTimer.unref();
+  deliverDueCapsules().catch(error => console.error('Не удалось доставить послания во времени:', error.message));
 }).catch(error => {
   console.error('Не удалось инициализировать базу аккаунтов:', error.message);
   process.exit(1);
