@@ -1448,6 +1448,7 @@
     // Окно чата
     let currentChatUid = null;
     let isCurrentGroup = false;
+    window.khramGetCurrentChat = () => currentChatUid ? { uid: currentChatUid, isGroup: isCurrentGroup } : null;
 
     function getHistoryKey(targetUid) {
       return `khram_history_${myProfile.uid}_${targetUid}`;
@@ -1456,6 +1457,7 @@
     function openChat(targetUid, name, avatar, isGroup) {
       currentChatUid = targetUid;
       isCurrentGroup = isGroup;
+      window.dispatchEvent(new CustomEvent('khram:chat-open', { detail: { uid: targetUid, isGroup: Boolean(isGroup) } }));
 
       document.getElementById('active-chat-title').textContent = name;
       const avatarEl = document.getElementById('active-chat-avatar');
@@ -1480,6 +1482,7 @@
     document.getElementById('close-chat-btn').addEventListener('click', () => {
       document.getElementById('chat-window-modal').classList.remove('active');
       currentChatUid = null;
+      window.dispatchEvent(new CustomEvent('khram:chat-close'));
     });
 
     function updateChatHeaderStatus() {
