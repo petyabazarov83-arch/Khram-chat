@@ -212,13 +212,15 @@ app.get('/api/games/:targetUid', auth.httpAuth, async (req, res) => {
     const result=await auth.pool.query('SELECT * FROM chat_games WHERE chat_id=$1 AND is_group=$2 ORDER BY created_at DESC LIMIT 1',[chatId,isGroup]);
     if(!result.rowCount)return res.json({game:null});
     const row=result.rows[0],answers=row.answers||{},scores=row.scores||{};
+    const ownerResult=isGroup?await auth.pool.query('SELECT owner_uid FROM chat_groups WHERE id=$1',[targetUid]):{rows:[]};
+    const canFinish=row.host_uid===req.authUser.uid||ownerResult.rows[0]?.owner_uid===req.authUser.uid;
     const scoreUids=Object.keys(scores);
     const usersResult=scoreUids.length?await auth.pool.query('SELECT uid,username FROM users WHERE uid=ANY($1::text[])',[scoreUids]):{rows:[]};
     const names=new Map(usersResult.rows.map(user=>[user.uid,user.username]));
     res.set('Cache-Control','no-store');
     res.json({game:{
       id:row.id,question:row.question,options:row.options,status:row.status,
-      hostUid:row.host_uid,hostName:(await auth.pool.query('SELECT username FROM users WHERE uid=$1',[row.host_uid])).rows[0]?.username||'Участник',
+      hostUid:row.host_uid,canFinish,hostName:(await auth.pool.query('SELECT username FROM users WHERE uid=$1',[row.host_uid])).rows[0]?.username||'Участник',
       scores:Object.entries(scores).map(([uid,score])=>({uid,name:names.get(uid)||'Участник',score})).sort((a,b)=>b.score-a.score),
       answerCount:Object.keys(answers).length,myAnswer:Object.prototype.hasOwnProperty.call(answers,req.authUser.uid)?answers[req.authUser.uid]:null,
       correctIndex:row.status==='finished'?row.answer_index:null,
@@ -244,7 +246,10 @@ app.post('/api/games/:targetUid', auth.httpAuth, async (req, res) => {
     if(isGroup)io.to(targetUid).emit('game-updated',{chatId:targetUid,isGroup:true});
     else {io.to(req.authUser.uid).emit('game-updated',{chatId:targetUid,isGroup:false});io.to(targetUid).emit('game-updated',{chatId:req.authUser.uid,isGroup:false});}
     res.status(201).json({game:{id,question:question.question,options:question.options,status:'active',hostUid:req.authUser.uid,hostName:req.authUser.username,scores:[],answerCount:0,myAnswer:null,correctIndex:null}});
-  }catch(error){console.error('Не удалось запустить мини-игру:',error.message);res.status(500).json({error:'Не удалось запустить мини-игру.'});}
+  }catch(error){
+    if(error.code==='23505')return res.status(409).json({error:'В этом чате уже идёт мини-игра.'});
+    console.error('Не удалось запустить мини-игру:',error.message);res.status(500).json({error:'Не удалось запустить мини-игру.'});
+  }
 });
 
 app.post('/api/games/:targetUid/:gameId/answer', auth.httpAuth, async (req, res) => {
