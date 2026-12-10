@@ -159,7 +159,8 @@ function createAuth({ app, io }) {
         jwtSecretBytes: typeof jwtSecret === 'string' ? Buffer.byteLength(jwtSecret) : 0,
         jwtReady,
         jwtSecretPresentNow: typeof process.env.AUTH_JWT_SECRET === 'string' && process.env.AUTH_JWT_SECRET.length > 0,
-        jwtSecretBytesNow: typeof process.env.AUTH_JWT_SECRET === 'string' ? Buffer.byteLength(process.env.AUTH_JWT_SECRET) : 0
+        jwtSecretBytesNow: typeof process.env.AUTH_JWT_SECRET === 'string' ? Buffer.byteLength(process.env.AUTH_JWT_SECRET) : 0,
+        jwtRelatedEnvKeys: Object.keys(process.env).filter(key => key.toUpperCase().includes('JWT'))
       }
     });
   });
