@@ -16,5 +16,5 @@ jobs:
       - run: npm install
       - run: npm run check
       - run: npm test
-      - run: node -e "const fs=require('fs'); for (const f of ['public/login.html','public/index.html']) { const s=fs.readFileSync(f,'utf8'); for (const m of s.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)) new Function(m[1]); }"
+      - run: node -e "const fs=require('fs'); for (const f of ['public/login.html','public/index.html','public/room.html']) { const s=fs.readFileSync(f,'utf8'); for (const m of s.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)) new Function(m[1]); }"
       - run: cp .env.example .env && docker compose config --quiet
