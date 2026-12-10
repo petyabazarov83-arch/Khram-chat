@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e14">
+  <title>Комната — ХРАМ</title>
+  <style>
+    :root{color-scheme:dark;--accent:#f59e0b;--bg:#0b0e14;--panel:#161b22;--muted:#9aa4b2}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:var(--bg);color:#e6edf3;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:24px}
+    main{width:min(720px,100%);margin:5vh auto;background:var(--panel);border:1px solid #30363d;border-radius:24px;overflow:hidden}
+    .cover{padding:42px 28px;background:radial-gradient(circle at 20% 0%,color-mix(in srgb,var(--accent) 28%,transparent),transparent 55%),linear-gradient(135deg,#111827,#172033);text-align:center}
+    .avatar{width:88px;height:88px;border-radius:50%;object-fit:cover;border:3px solid var(--accent);background:#273244;margin:0 auto 14px;display:grid;place-items:center;font-size:38px}
+    h1{font-size:clamp(24px,5vw,36px);margin:8px 0;color:var(--accent)}
+    .headline{font-size:17px;margin:8px 0 0}
+    .about{padding:24px 28px;line-height:1.6;white-space:pre-wrap;color:#d5dbe5}
+    .pins{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;padding:0 24px 24px}
+    .pin{border:1px solid #30363d;border-radius:14px;padding:14px;background:#0f141d}
+    .pin strong{display:block;margin:4px 0 6px}.pin p{margin:0;color:var(--muted);font-size:14px;line-height:1.45}
+    footer{text-align:center;padding:18px;border-top:1px solid #30363d;color:var(--muted);font-size:12px}
+    .error{text-align:center;padding:50px 24px;color:var(--muted)}
+    a{color:var(--accent)}
+  </style>
+</head>
+<body>
+  <main id="room" aria-live="polite"><div class="error">Загружаем комнату ХРАМА…</div></main>
+  <script>
+    (async function(){
+      const root=document.getElementById('room');
+      const uid=new URLSearchParams(location.search).get('uid');
+      if(!uid){root.innerHTML='<div class="error">Не указан пользователь.</div>';return;}
+      try{
+        const response=await fetch('/api/rooms/'+encodeURIComponent(uid),{headers:{Accept:'application/json'}});
+        const data=await response.json();
+        if(!response.ok) throw new Error(data.error||'Комната недоступна.');
+        const room=data.room||{};
+        const user=data.user||{};
+        const themes={midnight:['#0b0e14','#161b22'],ocean:['#071923','#102b3b'],aurora:['#101327','#24213d'],sunset:['#21120f','#382018']};
+        const palette=themes[room.theme]||themes.midnight;
+        document.documentElement.style.setProperty('--bg',palette[0]);
+        document.documentElement.style.setProperty('--panel',palette[1]);
+        document.documentElement.style.setProperty('--accent',/^#[0-9a-f]{6}$/i.test(room.accent||'')?room.accent:'#f59e0b');
+        const cover=document.createElement('section');cover.className='cover';
+        const avatar=document.createElement(user.avatar?'img':'div');avatar.className='avatar';
+        if(user.avatar){avatar.src=user.avatar;avatar.alt='Аватар '+(user.username||'пользователя');}
+        else avatar.textContent=room.emoji||'✨';
+        const name=document.createElement('h1');name.textContent=user.username||'Пользователь ХРАМА';
+        const headline=document.createElement('p');headline.className='headline';headline.textContent=room.headline||'Добро пожаловать в мою комнату';
+        cover.append(avatar,name,headline);
+        const about=document.createElement('section');about.className='about';about.textContent=room.about||'Здесь пока нет описания.';
+        const pins=document.createElement('section');pins.className='pins';
+        (Array.isArray(room.pins)?room.pins:[]).forEach(item=>{
+          const card=document.createElement('article');card.className='pin';
+          const icon=document.createElement('div');icon.textContent=item.emoji||'✦';
+          const title=document.createElement('strong');title.textContent=item.title||'';
+          const detail=document.createElement('p');detail.textContent=item.detail||'';
+          card.append(icon,title,detail);pins.append(card);
+        });
+        const footer=document.createElement('footer');footer.textContent='Личная комната пользователя в ХРАМе';
+        root.replaceChildren(cover,about,pins,footer);
+      }catch(error){root.innerHTML='';const box=document.createElement('div');box.className='error';box.textContent=error.message||'Не удалось загрузить комнату.';root.append(box);}
+    })();
+  </script>
+</body>
+</html>
