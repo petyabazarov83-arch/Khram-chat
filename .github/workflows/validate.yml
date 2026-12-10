@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/phone-auth-and-owner-test-accounts
+      - migration/vercel-staging
 jobs:
   syntax:
     runs-on: ubuntu-latest
