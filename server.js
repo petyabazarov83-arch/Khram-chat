@@ -13,6 +13,7 @@ const { normalizeVoicePreferences } = require('./voicePreferences');
 const { normalizeCapsule } = require('./timeCapsule');
 const { normalizeBoardItem } = require('./boardItem');
 const { normalizeChronicleEntry } = require('./chronicleEntry');
+const { QUESTIONS: MINI_QUIZ_QUESTIONS, normalizeAnswer } = require('./miniGame');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -200,6 +201,98 @@ app.put('/api/room', auth.httpAuth, async (req, res) => {
 
 
 
+
+
+app.get('/api/games/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid=String(req.params.targetUid||'');
+  const isGroup=String(req.query.isGroup||'')==='true';
+  try{
+    if(!(await canAccessFeatureChat(req.authUser.uid,targetUid,isGroup)))return res.status(403).json({error:'Нет доступа к мини-играм этого чата.'});
+    const chatId=isGroup?targetUid:[req.authUser.uid,targetUid].sort().join('_');
+    const result=await auth.pool.query('SELECT * FROM chat_games WHERE chat_id=$1 AND is_group=$2 ORDER BY created_at DESC LIMIT 1',[chatId,isGroup]);
+    if(!result.rowCount)return res.json({game:null});
+    const row=result.rows[0],answers=row.answers||{},scores=row.scores||{};
+    const scoreUids=Object.keys(scores);
+    const usersResult=scoreUids.length?await auth.pool.query('SELECT uid,username FROM users WHERE uid=ANY($1::text[])',[scoreUids]):{rows:[]};
+    const names=new Map(usersResult.rows.map(user=>[user.uid,user.username]));
+    res.set('Cache-Control','no-store');
+    res.json({game:{
+      id:row.id,question:row.question,options:row.options,status:row.status,
+      hostUid:row.host_uid,hostName:(await auth.pool.query('SELECT username FROM users WHERE uid=$1',[row.host_uid])).rows[0]?.username||'Участник',
+      scores:Object.entries(scores).map(([uid,score])=>({uid,name:names.get(uid)||'Участник',score})).sort((a,b)=>b.score-a.score),
+      answerCount:Object.keys(answers).length,myAnswer:Object.prototype.hasOwnProperty.call(answers,req.authUser.uid)?answers[req.authUser.uid]:null,
+      correctIndex:row.status==='finished'?row.answer_index:null,
+      createdAt:row.created_at
+    }});
+  }catch(error){console.error('Не удалось загрузить мини-игру:',error.message);res.status(500).json({error:'Не удалось загрузить мини-игру.'});}
+});
+
+app.post('/api/games/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid=String(req.params.targetUid||'');
+  const isGroup=String(req.query.isGroup||'')==='true';
+  try{
+    if(!(await canAccessFeatureChat(req.authUser.uid,targetUid,isGroup)))return res.status(403).json({error:'Нет доступа к мини-играм этого чата.'});
+    const chatId=isGroup?targetUid:[req.authUser.uid,targetUid].sort().join('_');
+    const active=await auth.pool.query("SELECT id FROM chat_games WHERE chat_id=$1 AND is_group=$2 AND status='active' LIMIT 1",[chatId,isGroup]);
+    if(active.rowCount)return res.status(409).json({error:'В этом чате уже идёт мини-игра.'});
+    const question=MINI_QUIZ_QUESTIONS[crypto.randomInt(MINI_QUIZ_QUESTIONS.length)];
+    const id=crypto.randomUUID();
+    await auth.pool.query(
+      "INSERT INTO chat_games (id,chat_id,is_group,host_uid,question,options,answer_index,status) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,'active')",
+      [id,chatId,isGroup,req.authUser.uid,question.question,JSON.stringify(question.options),question.answer]
+    );
+    if(isGroup)io.to(targetUid).emit('game-updated',{chatId:targetUid,isGroup:true});
+    else {io.to(req.authUser.uid).emit('game-updated',{chatId:targetUid,isGroup:false});io.to(targetUid).emit('game-updated',{chatId:req.authUser.uid,isGroup:false});}
+    res.status(201).json({game:{id,question:question.question,options:question.options,status:'active',hostUid:req.authUser.uid,hostName:req.authUser.username,scores:[],answerCount:0,myAnswer:null,correctIndex:null}});
+  }catch(error){console.error('Не удалось запустить мини-игру:',error.message);res.status(500).json({error:'Не удалось запустить мини-игру.'});}
+});
+
+app.post('/api/games/:targetUid/:gameId/answer', auth.httpAuth, async (req, res) => {
+  const targetUid=String(req.params.targetUid||''),gameId=String(req.params.gameId||'');
+  const isGroup=String(req.query.isGroup||'')==='true';
+  let answerIndex;
+  try{answerIndex=normalizeAnswer(req.body,4);}catch(error){return res.status(400).json({error:error.message});}
+  if(!(await canAccessFeatureChat(req.authUser.uid,targetUid,isGroup)))return res.status(403).json({error:'Нет доступа к этой игре.'});
+  const chatId=isGroup?targetUid:[req.authUser.uid,targetUid].sort().join('_');
+  const client=await auth.pool.connect();
+  let correct=false,finished=false;
+  try{
+    await client.query('BEGIN');
+    const result=await client.query("SELECT * FROM chat_games WHERE id=$1 AND chat_id=$2 AND is_group=$3 AND status='active' FOR UPDATE",[gameId,chatId,isGroup]);
+    if(!result.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Активная игра не найдена.'});}
+    const game=result.rows[0],answers=game.answers||{},scores=game.scores||{};
+    if(Object.prototype.hasOwnProperty.call(answers,req.authUser.uid)){await client.query('ROLLBACK');return res.status(409).json({error:'Ты уже ответил на этот вопрос.'});}
+    answers[req.authUser.uid]=answerIndex;
+    correct=answerIndex===game.answer_index;
+    if(correct)scores[req.authUser.uid]=(Number(scores[req.authUser.uid])||0)+1;
+    let participantCount=2;
+    if(isGroup){const count=await client.query('SELECT COUNT(*)::int AS count FROM group_members WHERE group_id=$1',[targetUid]);participantCount=count.rows[0]?.count||1;}
+    finished=Object.keys(answers).length>=participantCount;
+    await client.query('UPDATE chat_games SET answers=$1::jsonb,scores=$2::jsonb,status=$3,updated_at=NOW() WHERE id=$4',[JSON.stringify(answers),JSON.stringify(scores),finished?'finished':'active',gameId]);
+    await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});console.error('Не удалось принять ответ в мини-игре:',error.message);return res.status(500).json({error:'Не удалось сохранить ответ.'});}
+  finally{client.release();}
+  if(isGroup)io.to(targetUid).emit('game-updated',{chatId:targetUid,isGroup:true});
+  else {io.to(req.authUser.uid).emit('game-updated',{chatId:targetUid,isGroup:false});io.to(targetUid).emit('game-updated',{chatId:req.authUser.uid,isGroup:false});}
+  res.json({correct,finished});
+});
+
+app.post('/api/games/:targetUid/:gameId/finish', auth.httpAuth, async (req, res) => {
+  const targetUid=String(req.params.targetUid||''),gameId=String(req.params.gameId||'');
+  const isGroup=String(req.query.isGroup||'')==='true';
+  if(!(await canAccessFeatureChat(req.authUser.uid,targetUid,isGroup)))return res.status(403).json({error:'Нет доступа к этой игре.'});
+  const chatId=isGroup?targetUid:[req.authUser.uid,targetUid].sort().join('_');
+  try{
+    const result=await auth.pool.query(
+      "UPDATE chat_games SET status='finished',updated_at=NOW() WHERE id=$1 AND chat_id=$2 AND is_group=$3 AND status='active' AND (host_uid=$4 OR EXISTS (SELECT 1 FROM chat_groups g WHERE g.id=$2 AND g.owner_uid=$4)) RETURNING id",
+      [gameId,chatId,isGroup,req.authUser.uid]
+    );
+    if(!result.rowCount)return res.status(403).json({error:'Завершить игру может создатель или владелец группы.'});
+    if(isGroup)io.to(targetUid).emit('game-updated',{chatId:targetUid,isGroup:true});
+    else {io.to(req.authUser.uid).emit('game-updated',{chatId:targetUid,isGroup:false});io.to(targetUid).emit('game-updated',{chatId:req.authUser.uid,isGroup:false});}
+    res.json({finished:true});
+  }catch(error){console.error('Не удалось завершить мини-игру:',error.message);res.status(500).json({error:'Не удалось завершить игру.'});}
+});
 
 app.get('/api/chronicle/:targetUid', auth.httpAuth, async (req, res) => {
   const targetUid = String(req.params.targetUid || '');
