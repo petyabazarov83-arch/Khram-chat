@@ -123,3 +123,21 @@ CREATE TABLE IF NOT EXISTS chat_board_items (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS chat_board_scope ON chat_board_items (chat_id, is_group, created_at);
+
+
+-- Shared timeline entries for group and direct chats.
+CREATE TABLE IF NOT EXISTS chat_chronicle (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  is_group BOOLEAN NOT NULL DEFAULT false,
+  creator_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  creator_name TEXT NOT NULL,
+  emoji TEXT NOT NULL DEFAULT '📖',
+  kind TEXT NOT NULL DEFAULT 'memory' CHECK (kind IN ('memory', 'event', 'milestone')),
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  event_date DATE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS chat_chronicle_scope
+  ON chat_chronicle (chat_id, is_group, event_date, created_at);
