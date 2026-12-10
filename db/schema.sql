@@ -91,3 +91,18 @@ CREATE TABLE IF NOT EXISTS user_preferences (
   preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+
+-- Scheduled messages are delivered by the server when their release time arrives.
+CREATE TABLE IF NOT EXISTS time_capsules (
+  id TEXT PRIMARY KEY,
+  sender_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  target_uid TEXT NOT NULL,
+  is_group BOOLEAN NOT NULL DEFAULT false,
+  content TEXT NOT NULL,
+  open_at TIMESTAMPTZ NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'canceled')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS time_capsules_due
+  ON time_capsules (open_at) WHERE status = 'pending';
