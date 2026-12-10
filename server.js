@@ -10,6 +10,7 @@ const { createLocalStorage } = require('./storage');
 const { normalizeRoom } = require('./roomData');
 const { normalizeChatAtmosphere } = require('./chatAtmosphere');
 const { normalizeVoicePreferences } = require('./voicePreferences');
+const { normalizeCapsule } = require('./timeCapsule');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -174,6 +175,76 @@ app.put('/api/room', auth.httpAuth, async (req, res) => {
 // Public room endpoint exposes only the owner's explicitly published room.
 
 
+
+app.get('/api/capsules', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.query.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  if (!targetUid || targetUid.length > 180) return res.status(400).json({ error: 'Не выбран чат.' });
+  try {
+    const result = await auth.pool.query(
+      "SELECT id,target_uid,is_group,content,open_at,status,created_at FROM time_capsules WHERE sender_uid=$1 AND target_uid=$2 AND is_group=$3 AND status='pending' ORDER BY open_at ASC LIMIT 20",
+      [req.authUser.uid, targetUid, isGroup]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ capsules: result.rows });
+  } catch (error) {
+    console.error('Не удалось загрузить послания:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить послания.' });
+  }
+});
+
+app.post('/api/capsules', auth.httpAuth, async (req, res) => {
+  let capsule;
+  try {
+    capsule = normalizeCapsule(req.body);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Некорректное послание.' });
+  }
+  try {
+    if (capsule.isGroup) {
+      const member = await auth.pool.query(
+        'SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2',
+        [capsule.targetUid, req.authUser.uid]
+      );
+      if (!member.rowCount) return res.status(403).json({ error: 'Ты не состоишь в этой группе.' });
+    } else {
+      if (capsule.targetUid === req.authUser.uid) return res.status(400).json({ error: 'Выбери чат с другим пользователем.' });
+      const recipient = await auth.pool.query('SELECT 1 FROM users WHERE uid=$1', [capsule.targetUid]);
+      if (!recipient.rowCount) return res.status(404).json({ error: 'Получатель не найден.' });
+    }
+    const count = await auth.pool.query(
+      "SELECT COUNT(*)::int AS count FROM time_capsules WHERE sender_uid=$1 AND status='pending'",
+      [req.authUser.uid]
+    );
+    if (count.rows[0].count >= 20) return res.status(429).json({ error: 'Можно иметь не более 20 ожидающих посланий.' });
+    const id = crypto.randomUUID();
+    await auth.pool.query(
+      "INSERT INTO time_capsules (id,sender_uid,target_uid,is_group,content,open_at,status) VALUES ($1,$2,$3,$4,$5,$6,'pending')",
+      [id, req.authUser.uid, capsule.targetUid, capsule.isGroup, capsule.content, capsule.openAt]
+    );
+    res.status(201).json({ capsule: { id, targetUid: capsule.targetUid, isGroup: capsule.isGroup, content: capsule.content, openAt: capsule.openAt, status: 'pending' } });
+  } catch (error) {
+    console.error('Не удалось создать послание:', error.message);
+    res.status(500).json({ error: 'Не удалось запланировать послание.' });
+  }
+});
+
+app.delete('/api/capsules/:id', auth.httpAuth, async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({ error: 'Некорректное послание.' });
+  try {
+    const result = await auth.pool.query(
+      "UPDATE time_capsules SET status='canceled' WHERE id=$1 AND sender_uid=$2 AND status='pending' RETURNING id",
+      [id, req.authUser.uid]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Послание уже открыто, отменено или не найдено.' });
+    res.json({ canceled: true });
+  } catch (error) {
+    console.error('Не удалось отменить послание:', error.message);
+    res.status(500).json({ error: 'Не удалось отменить послание.' });
+  }
+});
+
 app.get('/api/preferences', auth.httpAuth, async (req, res) => {
   try {
     const result = await auth.pool.query('SELECT preferences FROM user_preferences WHERE user_uid=$1', [req.authUser.uid]);
@@ -262,6 +333,71 @@ app.get('/api/rooms/:uid', async (req, res) => {
     res.status(500).json({ error: 'Не удалось открыть комнату.' });
   }
 });
+
+
+async function deliverDueCapsules() {
+  if (!auth.pool) return;
+  const client = await auth.pool.connect();
+  const delivered = [];
+  try {
+    await client.query('BEGIN');
+    const due = await client.query(
+      "SELECT id,sender_uid,target_uid,is_group,content FROM time_capsules WHERE status='pending' AND open_at<=NOW() ORDER BY open_at LIMIT 25 FOR UPDATE SKIP LOCKED"
+    );
+    for (const capsule of due.rows) {
+      const senderResult = await client.query('SELECT username FROM users WHERE uid=$1', [capsule.sender_uid]);
+      if (!senderResult.rowCount) {
+        await client.query("UPDATE time_capsules SET status='canceled' WHERE id=$1", [capsule.id]);
+        continue;
+      }
+      if (capsule.is_group) {
+        const member = await client.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [capsule.target_uid, capsule.sender_uid]);
+        if (!member.rowCount) {
+          await client.query("UPDATE time_capsules SET status='canceled' WHERE id=$1", [capsule.id]);
+          continue;
+        }
+      } else {
+        const recipient = await client.query('SELECT 1 FROM users WHERE uid=$1', [capsule.target_uid]);
+        if (!recipient.rowCount) {
+          await client.query("UPDATE time_capsules SET status='canceled' WHERE id=$1", [capsule.id]);
+          continue;
+        }
+      }
+      const message = {
+        id: 'capsule-' + capsule.id,
+        senderUid: capsule.sender_uid,
+        senderName: senderResult.rows[0].username,
+        targetUid: capsule.target_uid,
+        isGroup: capsule.is_group,
+        type: 'text',
+        content: '🕰 Послание во времени\n\n' + capsule.content,
+        capsule: true,
+        timestamp: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+      };
+      const chatId = capsule.is_group ? capsule.target_uid : [capsule.sender_uid, capsule.target_uid].sort().join('_');
+      await client.query(
+        'INSERT INTO messages (id,chat_id,sender_uid,target_uid,is_group,payload) VALUES ($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT (id) DO NOTHING',
+        [message.id, chatId, capsule.sender_uid, capsule.target_uid, capsule.is_group, JSON.stringify(message)]
+      );
+      await client.query("UPDATE time_capsules SET status='delivered' WHERE id=$1", [capsule.id]);
+      delivered.push({ message, chatId });
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+  for (const item of delivered) {
+    if (item.message.isGroup) {
+      io.to(item.message.targetUid).emit('chat message', item.message);
+    } else {
+      io.to(item.message.targetUid).emit('chat message', item.message);
+      io.to(item.message.senderUid).emit('chat message', item.message);
+    }
+  }
+}
 
 const BOT_UID = 'bot-assistant';
 
