@@ -137,10 +137,17 @@ const { createAdapter } = require('@socket.io/redis-adapter');
 let redisClients = null;
 
 async function initializeRuntime() {
-  await auth.initialize();
-  if (process.env.VERCEL && !process.env.REDIS_URL) {
-    throw new Error('Для Vercel необходимо настроить REDIS_URL: он нужен для синхронизации комнат и онлайн-статусов между экземплярами.');
+  if (process.env.VERCEL) {
+    const requiredVariables = ['DATABASE_URL', 'AUTH_JWT_SECRET', 'REDIS_URL'];
+    const missingVariables = requiredVariables.filter(name => !process.env[name]);
+    if (missingVariables.length) {
+      throw new Error('Для запуска ХРАМА на Vercel не заданы обязательные переменные: ' + missingVariables.join(', '));
+    }
+    if (process.env.REQUIRE_AUTH !== 'true') {
+      throw new Error('На Vercel обязательно установите REQUIRE_AUTH=true.');
+    }
   }
+  await auth.initialize();
   if (process.env.REDIS_URL) {
     const pubClient = createClient({ url: process.env.REDIS_URL });
     const subClient = pubClient.duplicate();
