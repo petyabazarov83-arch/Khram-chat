@@ -2207,6 +2207,11 @@
         });
         if (currentChatUid === data.targetUid) {
           loadMessagesHistory(currentChatUid);
+          if (!isCurrentGroup) {
+            data.history
+              .filter(message => message.senderUid === data.targetUid && message.senderUid !== myProfile.uid && message.status !== 'read')
+              .forEach(message => socket.emit('message-read', { msgId: message.id, targetUid: message.senderUid, isGroup: false }));
+          }
         }
       }
     });
