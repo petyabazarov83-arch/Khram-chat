@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { createAuth } = require('./auth');
 const { createLocalStorage } = require('./storage');
 const { normalizeRoom } = require('./roomData');
+const { normalizeChatAtmosphere } = require('./chatAtmosphere');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -170,6 +171,46 @@ app.put('/api/room', auth.httpAuth, async (req, res) => {
 });
 
 // Public room endpoint exposes only the owner's explicitly published room.
+
+app.get('/api/chat-preferences/:chatId', auth.httpAuth, async (req, res) => {
+  const chatId = String(req.params.chatId || '');
+  if (!chatId || chatId.length > 120) return res.status(400).json({ error: 'Некорректный идентификатор чата.' });
+  try {
+    const result = await auth.pool.query(
+      'SELECT preferences FROM user_chat_preferences WHERE user_uid=$1 AND chat_id=$2',
+      [req.authUser.uid, chatId]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ preferences: result.rows[0]?.preferences || { atmosphere: 'classic' } });
+  } catch (error) {
+    console.error('Не удалось загрузить атмосферу чата:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить оформление чата.' });
+  }
+});
+
+app.put('/api/chat-preferences/:chatId', auth.httpAuth, async (req, res) => {
+  const chatId = String(req.params.chatId || '');
+  if (!chatId || chatId.length > 120) return res.status(400).json({ error: 'Некорректный идентификатор чата.' });
+  let preferences;
+  try {
+    preferences = normalizeChatAtmosphere(req.body);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Некорректные настройки оформления.' });
+  }
+  try {
+    await auth.pool.query(
+      'INSERT INTO user_chat_preferences (user_uid,chat_id,preferences,updated_at) VALUES ($1,$2,$3::jsonb,NOW()) ' +
+      'ON CONFLICT (user_uid,chat_id) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=NOW()',
+      [req.authUser.uid, chatId, JSON.stringify(preferences)]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ preferences });
+  } catch (error) {
+    console.error('Не удалось сохранить атмосферу чата:', error.message);
+    res.status(500).json({ error: 'Не удалось сохранить оформление чата.' });
+  }
+});
+
 app.get('/api/rooms/:uid', async (req, res) => {
   const uid = String(req.params.uid || '');
   if (!uid || uid.length > 100) return res.status(400).json({ error: 'Некорректный идентификатор.' });
