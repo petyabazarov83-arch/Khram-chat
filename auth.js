@@ -194,7 +194,8 @@ function createAuth({ app, io }) {
     if (!passwordAuthEnabled) return res.status(503).json({ error: 'Вход пока не настроен на сервере.' });
     const usernameNorm = normalizeUsername(req.body && req.body.username);
     const password = String(req.body && req.body.password || '');
-    if (!usernameNorm || !password || !allowRequest('login:' + req.ip, 20, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
+    if (!usernameNorm || !password || password.length > 128) return res.status(400).json({ error: 'Введите логин и пароль. Пароль не должен превышать 128 символов.' });
+    if (!allowRequest('login:' + req.ip, 20, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
     try {
       const result = await pool.query('SELECT * FROM users WHERE username_norm=$1 LIMIT 1', [usernameNorm]);
       const row = result.rows[0];
@@ -237,6 +238,7 @@ function createAuth({ app, io }) {
 
   app.post('/api/auth/test-login', async (req, res) => {
     if (!testLoginEnabled) return res.status(404).json({ error: 'Тестовый вход не включён.' });
+    if (!allowRequest('test-login:' + req.ip, 10, 600000)) return res.status(429).json({ error: 'Слишком много попыток тестового входа. Попробуйте позже.' });
     if (!safeEqual(req.body && req.body.code, testAccountCode)) return res.status(401).json({ error: 'Неверный код тестового аккаунта.' });
     try {
       let result = await pool.query("SELECT * FROM users WHERE uid='khram-test-account' LIMIT 1");
