@@ -106,3 +106,20 @@ CREATE TABLE IF NOT EXISTS time_capsules (
 );
 CREATE INDEX IF NOT EXISTS time_capsules_due
   ON time_capsules (open_at) WHERE status = 'pending';
+
+
+-- Shared checklist / idea board items scoped to a direct or group chat.
+CREATE TABLE IF NOT EXISTS chat_board_items (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  is_group BOOLEAN NOT NULL DEFAULT false,
+  creator_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  creator_name TEXT NOT NULL,
+  emoji TEXT NOT NULL DEFAULT '📌',
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  done BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS chat_board_scope ON chat_board_items (chat_id, is_group, created_at);
