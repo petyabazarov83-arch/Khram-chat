@@ -17,10 +17,20 @@ const { QUESTIONS: MINI_QUIZ_QUESTIONS, normalizeAnswer } = require('./miniGame'
 
 const app = express();
 app.set('trust proxy', 1);
+let initializationPromise = null;
+app.use((req, res, next) => {
+  if (!initializationPromise) return next();
+  initializationPromise.then(() => next()).catch((error) => {
+    console.error('ХРАМ не готов к обработке запроса:', error.message);
+    if (!res.headersSent) res.status(503).json({ error: 'Сервер временно запускается или не настроен.' });
+  });
+});
 const server = http.createServer(app);
 
 // Настройка папки для загрузки медиафайлов и кружочков
-const uploadDir = path.join(__dirname, 'data', 'uploads');
+const uploadDir = process.env.VERCEL
+  ? path.join('/tmp', 'khram-uploads')
+  : path.join(__dirname, 'data', 'uploads');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
@@ -46,6 +56,7 @@ app.use(express.urlencoded({ limit: '64kb', extended: true }));
 app.get('/uploads/:filename', (req, res) => {
   const filename = String(req.params.filename || '');
   const token = String(req.query.token || '');
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Загрузка и выдача файлов будут включены после подключения постоянного хранилища.' });
   if (!fileStorage.verify(filename, token)) {
     return res.status(403).json({ error: 'Ссылка на файл недействительна или истекла.' });
   }
@@ -56,7 +67,7 @@ app.get('/uploads/:filename', (req, res) => {
   });
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
+if (!process.env.VERCEL) app.use(express.static(path.join(__dirname, 'public')));
 
 // ICE-конфигурация для WebRTC. TURN подключается через переменные окружения сервера.
 app.get('/api/ice-config', (req, res) => {
@@ -82,7 +93,9 @@ app.get('/api/ice-config', (req, res) => {
 });
 
 // Маршрут для загрузки тяжелых файлов, фото и кружочков
-app.post('/upload', (req, res) => auth.httpAuth(req, res, () => {
+app.post('/upload', (req, res) => {
+  if (process.env.VERCEL) return res.status(503).json({ error: 'Загрузка файлов временно отключена до подключения постоянного хранилища.' });
+  return auth.httpAuth(req, res, () => {
   upload.single('file')(req, res, async (error) => {
     if (error) {
       const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
@@ -104,7 +117,8 @@ app.post('/upload', (req, res) => auth.httpAuth(req, res, () => {
       fileSize: req.file.size
     });
   });
-}));
+  });
+});
 
 const io = new Server(server, {
   maxHttpBufferSize: 2e6, // 2 MB; media files use the authenticated upload route
@@ -116,9 +130,29 @@ const io = new Server(server, {
   }
 });
 
-const users = new Map();
 const { createChatStore } = require('./chatStore');
 const auth = createAuth({ app, io });
+const { createClient } = require('redis');
+const { createAdapter } = require('@socket.io/redis-adapter');
+let redisClients = null;
+
+async function initializeRuntime() {
+  await auth.initialize();
+  if (process.env.VERCEL && !process.env.REDIS_URL) {
+    throw new Error('Для Vercel необходимо настроить REDIS_URL: он нужен для синхронизации комнат и онлайн-статусов между экземплярами.');
+  }
+  if (process.env.REDIS_URL) {
+    const pubClient = createClient({ url: process.env.REDIS_URL });
+    const subClient = pubClient.duplicate();
+    pubClient.on('error', error => console.error('Redis publisher:', error.message));
+    subClient.on('error', error => console.error('Redis subscriber:', error.message));
+    await Promise.all([pubClient.connect(), subClient.connect()]);
+    io.adapter(createAdapter(pubClient, subClient));
+    redisClients = { pubClient, subClient };
+  }
+}
+
+initializationPromise = initializeRuntime();
 
 app.get('/healthz', (req, res) => {
   res.status(200).json({ ok: true, service: 'khram' });
@@ -717,7 +751,7 @@ io.on('connection', (socket) => {
     }
     const profile = socket.authUser;
     socket.userData = profile;
-    users.set(socket.id, profile);
+    socket.data.profile = profile;
     socket.join(profile.uid);
     try {
       const myGroups = await chatStore.getGroups(profile);
@@ -916,13 +950,19 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    users.delete(socket.id);
     broadcastOnlineUsers();
   });
 
-  function broadcastOnlineUsers() {
-    const onlineUids = Array.from(new Set(Array.from(users.values()).map(u => u.uid)));
-    io.emit('online-users-list', onlineUids);
+  async function broadcastOnlineUsers() {
+    try {
+      const connectedSockets = await io.fetchSockets();
+      const onlineUids = Array.from(new Set(
+        connectedSockets.map(connectedSocket => connectedSocket.data?.profile?.uid).filter(Boolean)
+      ));
+      io.emit('online-users-list', onlineUids);
+    } catch (error) {
+      console.error('Не удалось обновить список пользователей онлайн:', error.message);
+    }
   }
 });
 
@@ -984,14 +1024,21 @@ async function generateBotResponse(userText, history = []) {
 }
 
 const PORT = process.env.PORT || 3000;
-auth.initialize().then(() => {
-  server.listen(PORT, () => console.log(`Сервер ХРАМ запущен на порту ${PORT}`));
-  const capsuleTimer = setInterval(() => {
+if (process.env.VERCEL) {
+  // Vercel serves this HTTP server as the application entry point; WebSocket
+  // connections are pinned to an instance and coordinated through Redis.
+  module.exports = server;
+} else {
+  initializationPromise.then(() => {
+    server.listen(PORT, () => console.log(`Сервер ХРАМ запущен на порту ${PORT}`));
+    const capsuleTimer = setInterval(() => {
+      deliverDueCapsules().catch(error => console.error('Не удалось доставить послания во времени:', error.message));
+    }, 30000);
+    capsuleTimer.unref();
     deliverDueCapsules().catch(error => console.error('Не удалось доставить послания во времени:', error.message));
-  }, 30000);
-  capsuleTimer.unref();
-  deliverDueCapsules().catch(error => console.error('Не удалось доставить послания во времени:', error.message));
-}).catch(error => {
-  console.error('Не удалось инициализировать базу аккаунтов:', error.message);
-  process.exit(1);
-});
+  }).catch(error => {
+    console.error('Не удалось инициализировать сервер ХРАМ:', error.message);
+    process.exit(1);
+  });
+  module.exports = server;
+}
