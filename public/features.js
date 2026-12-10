@@ -894,7 +894,7 @@
       }else{
         content.append(make('p','khram-room-muted','Ответили: '+game.answerCount+'. Ожидаем остальных участников.'));
         start.hidden=true;
-        if(game.hostUid===localStorage.getItem('khram_uid')){
+        if(game.canFinish){
           const finish=make('button','khram-game-finish','Завершить раунд');finish.type='button';
           finish.addEventListener('click',async()=>{try{await request(actionUrl(game.id,'finish'),{method:'POST',body:'{}'});await load();}catch(error){status.textContent=error.message;}});
           content.append(finish);
