@@ -364,7 +364,7 @@
     const close = make('button', 'khram-room-close', '✕');
     close.type = 'button'; close.setAttribute('aria-label', 'Закрыть');
     top.append(close); dialog.append(top);
-    const note = make('p', 'khram-room-muted', 'Оформление сохраняется только в твоём аккаунте и не меняет вид чата у собеседников.');
+    const note = make('p', 'khram-room-muted', 'Общая атмосфера: выбранное оформление увидят все участники этого чата.');
     dialog.append(note);
     const options = make('div', 'khram-atmosphere-options');
     const labels = {
@@ -375,6 +375,7 @@
       forest: ['🌲', 'Лес']
     };
     let activeChatId = null;
+    let activeIsGroup = false;
     let selected = 'classic';
     Object.entries(labels).forEach(([value, data]) => {
       const choice = make('button', 'khram-atmosphere-choice');
@@ -386,9 +387,10 @@
         applyAtmosphere(value);
         options.querySelectorAll('button').forEach(item => item.classList.toggle('active', item.dataset.atmosphere === value));
         try {
-          await request('/api/chat-preferences/' + encodeURIComponent(activeChatId), {
+          await request('/api/chat-preferences/' + encodeURIComponent(activeChatId) + '?isGroup=' + activeIsGroup, {
             method: 'PUT', body: JSON.stringify({ atmosphere: value })
           });
+          status.textContent = 'Общая атмосфера сохранена для всех участников.';
         } catch (error) {
           status.textContent = error.message + ' Изменение пока действует только до перезагрузки.';
         }
@@ -404,11 +406,12 @@
       messages.classList.remove('khram-atmosphere-ocean','khram-atmosphere-aurora','khram-atmosphere-sunset','khram-atmosphere-forest');
       if (value !== 'classic') messages.classList.add('khram-atmosphere-' + value);
     }
-    async function loadForChat(uid) {
+    async function loadForChat(uid, isGroup = false) {
       activeChatId = uid;
+      activeIsGroup = Boolean(isGroup);
       status.textContent = 'Загружаем оформление…';
       try {
-        const data = await request('/api/chat-preferences/' + encodeURIComponent(uid));
+        const data = await request('/api/chat-preferences/' + encodeURIComponent(uid) + '?isGroup=' + activeIsGroup);
         selected = data.preferences && data.preferences.atmosphere || 'classic';
         applyAtmosphere(selected);
         options.querySelectorAll('button').forEach(item => item.classList.toggle('active', item.dataset.atmosphere === selected));
@@ -425,9 +428,18 @@
     close.addEventListener('click', () => overlay.classList.remove('active'));
     overlay.addEventListener('click', event => { if (event.target === overlay) overlay.classList.remove('active'); });
     window.addEventListener('khram:chat-open', event => {
-      if (event.detail && event.detail.uid) loadForChat(event.detail.uid);
+      if (event.detail && event.detail.uid) loadForChat(event.detail.uid, event.detail.isGroup);
     });
     window.addEventListener('khram:chat-close', () => { activeChatId = null; overlay.classList.remove('active'); });
+    if (window.khramSocket) window.khramSocket.on('chat-atmosphere-updated', (data) => {
+      if (!data || !activeChatId) return;
+      const expectedId = activeIsGroup ? activeChatId : activeChatId;
+      if (String(data.chatId) !== String(expectedId) || Boolean(data.isGroup) !== activeIsGroup) return;
+      const value = data.preferences && data.preferences.atmosphere || 'classic';
+      selected = value; applyAtmosphere(value);
+      options.querySelectorAll('button').forEach(item => item.classList.toggle('active', item.dataset.atmosphere === value));
+      status.textContent = 'Собеседник изменил общую атмосферу чата.';
+    });
   }
 
 
