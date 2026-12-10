@@ -64,3 +64,12 @@ CREATE TABLE IF NOT EXISTS hidden_chats (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_uid, chat_id)
 );
+
+
+-- Personal rooms are private by default and only public when the owner opts in.
+CREATE TABLE IF NOT EXISTS user_rooms (
+  user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+  room_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'public')),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
