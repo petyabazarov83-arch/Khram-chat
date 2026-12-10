@@ -22,7 +22,7 @@ function createAuth({ app, io }) {
     ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
     max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000
   }) : null;
-  const jwtSecret = process.env.AUTH_JWT_SECRET;
+  const jwtSecret = process.env.KHRAM_SESSION_SECRET || process.env.AUTH_JWT_SECRET;
   const ownerSetupCode = process.env.OWNER_SETUP_CODE || '';
   const testAccountCode = process.env.TEST_ACCOUNT_CODE || '';
   const jwtReady = typeof jwtSecret === 'string' && Buffer.byteLength(jwtSecret) >= 32;
@@ -160,6 +160,8 @@ function createAuth({ app, io }) {
         jwtReady,
         jwtSecretPresentNow: typeof process.env.AUTH_JWT_SECRET === 'string' && process.env.AUTH_JWT_SECRET.length > 0,
         jwtSecretBytesNow: typeof process.env.AUTH_JWT_SECRET === 'string' ? Buffer.byteLength(process.env.AUTH_JWT_SECRET) : 0,
+        sessionSecretPresent: typeof process.env.KHRAM_SESSION_SECRET === 'string' && process.env.KHRAM_SESSION_SECRET.length > 0,
+        sessionSecretBytes: typeof process.env.KHRAM_SESSION_SECRET === 'string' ? Buffer.byteLength(process.env.KHRAM_SESSION_SECRET) : 0,
         jwtRelatedEnvKeys: Object.keys(process.env).filter(key => key.toUpperCase().includes('JWT'))
       }
     });
