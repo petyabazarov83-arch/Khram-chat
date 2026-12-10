@@ -281,6 +281,17 @@
       .khram-chronicle-entry time,.khram-chronicle-entry small{font-size:11px;color:var(--text-muted)}
       .khram-chronicle-entry p{margin:0;color:var(--text-muted);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
       .khram-chronicle-entry .khram-room-close{align-self:flex-end;width:auto;padding:0 10px}
+      .khram-constellation-overlay{display:none;position:fixed;inset:0;z-index:3500;background:rgba(0,0,0,.82);padding:12px;overflow:auto;align-items:center;justify-content:center}
+      .khram-constellation-overlay.active{display:flex}
+      .khram-constellation-dialog{width:min(760px,100%);max-height:calc(100dvh - 24px);overflow:auto;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:18px;padding:18px;color:var(--text-main)}
+      .khram-constellation-dialog h2{margin:0;color:var(--brand-color)}
+      .khram-constellation-map{width:100%;min-height:220px;border-radius:14px;background:radial-gradient(ellipse at center,#172033,#0b0e14);overflow:hidden;display:grid;place-items:center}
+      .khram-constellation-map svg{display:block;width:100%;height:auto;max-height:420px}
+      .khram-constellation-map g[role=button]{cursor:pointer;outline:none}
+      .khram-constellation-map g[role=button]:focus circle{stroke:#fff;stroke-width:3}
+      .khram-constellation-legend{font-size:12px;color:var(--text-muted);line-height:1.5;margin:10px 0}
+      .khram-constellation-refresh{width:100%;justify-content:center}
+
 
 
 
@@ -664,6 +675,74 @@
     });
   }
 
+
+  function initConstellation() {
+    const header=document.getElementById('main-header');
+    if(!header||document.getElementById('khram-constellation-open'))return;
+    const button=make('button','btn-icon','✦');button.type='button';button.id='khram-constellation-open';button.title='Живая карта общения';
+    const sync=document.getElementById('sync-sim-btn');
+    if(sync)sync.insertAdjacentElement('afterend',button);else header.append(button);
+    const overlay=make('div','khram-constellation-overlay');
+    const dialog=make('section','khram-constellation-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+    const top=make('div','khram-atmosphere-top');top.append(make('h2','','Созвездие ХРАМА'));
+    const close=make('button','khram-room-close','✕');close.type='button';close.setAttribute('aria-label','Закрыть');top.append(close);
+    dialog.append(top,make('p','khram-room-muted','Твоя личная карта контактов и групп. Она строится из списка чатов и не использует геолокацию. Данные видны только на этом устройстве.'));
+    const map=make('div','khram-constellation-map');const legend=make('div','khram-constellation-legend','🟢 Онлайн · ✨ Недавняя активность · Нажми на звезду, чтобы открыть чат.');
+    const refresh=make('button','call-btn khram-constellation-refresh','Обновить карту');refresh.type='button';
+    dialog.append(map,legend,refresh);overlay.append(dialog);document.body.append(overlay);
+    let online=new Set();
+    function read(key){try{return JSON.parse(localStorage.getItem(key)||'[]');}catch{return[];}}
+    function historyCount(uid){const h=read('khram_history_'+uid);return Array.isArray(h)?h.length:0;}
+    function svgNode(tag,attrs={}){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,String(v)));return node;}
+    function render(){
+      const uid=localStorage.getItem('khram_uid')||'';
+      const contacts=read('khram_contacts_'+uid).filter(x=>x&&x.uid);
+      const groups=read('khram_groups_'+uid).filter(x=>x&&x.id);
+      const nodes=[
+        ...contacts.map(x=>({id:x.uid,name:x.name||'Контакт',avatar:x.avatar||'',group:false,count:historyCount(x.uid)})),
+        ...groups.map(x=>({id:x.id,name:x.name||'Группа',avatar:'',group:true,count:historyCount(x.id)}))
+      ].slice(0,24);
+      map.replaceChildren();
+      if(!nodes.length){map.append(make('p','khram-room-muted','Пока нет контактов или групп. Добавь собеседников, и созвездие появится здесь.'));return;}
+      const svg=svgNode('svg',{viewBox:'0 0 620 360',role:'img','aria-label':'Карта контактов и групп в виде созвездия'});
+      const defs=svgNode('defs');
+      const grad=svgNode('radialGradient',{id:'khram-star-glow'});
+      grad.append(svgNode('stop',{offset:'0%','stop-color':'#fbbf24','stop-opacity':'.28'}),svgNode('stop',{offset:'100%','stop-color':'#fbbf24','stop-opacity':'0'}));
+      defs.append(grad);svg.append(defs);
+      svg.append(svgNode('circle',{cx:310,cy:180,r:92,fill:'url(#khram-star-glow)'}));
+      const center=svgNode('g',{});
+      center.append(svgNode('circle',{cx:310,cy:180,r:22,fill:'#f59e0b',stroke:'#fff', 'stroke-width':2}));
+      const centerText=svgNode('text',{x:310,y:184,'text-anchor':'middle','font-size':16,fill:'#111827'});centerText.textContent='✦';center.append(centerText);svg.append(center);
+      const count=nodes.length;
+      nodes.forEach((node,i)=>{
+        const angle=(Math.PI*2*i/count)-Math.PI/2;
+        const radius=count<=6?112:count<=14?132:145;
+        const x=310+Math.cos(angle)*radius;
+        const y=180+Math.sin(angle)*radius*.78;
+        const isOnline=!node.group&&online.has(node.id);
+        const activity=Math.min(7,node.count);
+        const color=isOnline?'#22c55e':(activity>0?'#fbbf24':'#94a3b8');
+        svg.append(svgNode('line',{x1:310,y1:180,x2:x,y2:y,stroke:color,'stroke-width':Math.min(3,1+activity*.25),'stroke-opacity':isOnline?'.8':'.45'}));
+        const g=svgNode('g',{tabindex:0,role:'button','aria-label':'Открыть '+node.name});
+        const circle=svgNode('circle',{cx:x,cy:y,r:Math.min(13,7+activity*.8),fill:color,stroke:'#e2e8f0','stroke-width':1.4});
+        const halo=svgNode('circle',{cx:x,cy:y,r:Math.min(21,13+activity),fill:'none',stroke:color,'stroke-opacity':'.35','stroke-width':1});
+        const label=svgNode('text',{x,y:y+27,'text-anchor':'middle','font-size':11,fill:'#e2e8f0'});
+        label.textContent=node.name.length>16?node.name.slice(0,15)+'…':node.name;
+        const title=svgNode('title',{});title.textContent=node.name+(node.group?' · группа':isOnline?' · онлайн':' · '+node.count+' сообщений');
+        g.append(halo,circle,label,title);
+        const open=()=>{if(window.khramOpenChat)window.khramOpenChat(node.id);overlay.classList.remove('active');};
+        g.addEventListener('click',open);g.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();open();}});
+        svg.append(g);
+      });
+      map.append(svg);
+    }
+    button.addEventListener('click',()=>{overlay.classList.add('active');render();});
+    refresh.addEventListener('click',render);
+    close.addEventListener('click',()=>overlay.classList.remove('active'));
+    overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.classList.remove('active');});
+    if(window.khramSocket)window.khramSocket.on('online-users-list',list=>{online=new Set(Array.isArray(list)?list:[]);if(overlay.classList.contains('active'))render();});
+  }
+
   function boot() {
     addStyles();
     initPersonalRoom();
@@ -672,6 +751,7 @@
     initTimeCapsules();
     initSharedBoard();
     initChronicle();
+    initConstellation();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
