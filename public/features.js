@@ -315,6 +315,11 @@
       .khram-game-scoreboard p{margin:0}
       .khram-game-result{padding:10px;border-radius:10px;background:rgba(34,197,94,.1);color:var(--text-main)}
       .khram-game-refresh,.khram-game-finish{border:1px solid var(--border-color);background:transparent;color:var(--text-main);padding:10px 14px;border-radius:12px;margin-top:10px}
+      .khram-tools-menu{display:none;position:fixed;z-index:5000;width:min(240px,calc(100vw - 20px));padding:8px;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:14px;box-shadow:0 12px 36px rgba(0,0,0,.35)}
+      .khram-tools-menu.active{display:flex;flex-direction:column;gap:5px}
+      .khram-tool-menu-item{display:flex;align-items:center;width:100%;min-height:42px;padding:9px 11px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--text-main);text-align:left;font-size:13px}
+      .khram-tool-menu-item:hover{background:var(--bg-main);border-color:var(--border-color)}
+
       @media(max-width:480px){.khram-game-options{grid-template-columns:1fr}}
 
 
@@ -924,6 +929,43 @@
     });
   }
 
+
+  function initFeatureMenu() {
+    const header=document.getElementById('chat-header');
+    if(!header||document.getElementById('khram-tools-open'))return;
+    const trigger=make('button','btn-icon','✦');trigger.type='button';trigger.id='khram-tools-open';trigger.title='Дополнительные функции чата';
+    const bg=document.getElementById('bg-settings-btn');
+    if(bg)bg.insertAdjacentElement('afterend',trigger);else header.append(trigger);
+    const panel=make('div','khram-tools-menu');panel.id='khram-tools-menu';
+    const items=[
+      ['khram-atmosphere-open','🌌 Атмосфера'],
+      ['khram-capsule-open','🕰 Послание во времени'],
+      ['khram-board-open','📌 Общая доска'],
+      ['khram-chronicle-open','📖 Летопись'],
+      ['khram-game-open','🎮 Мини-миры']
+    ];
+    items.forEach(([id,label])=>{
+      const button=document.getElementById(id);
+      if(!button)return;
+      button.className='khram-tool-menu-item';
+      button.textContent=label;
+      button.title=label;
+      panel.append(button);
+      button.addEventListener('click',()=>panel.classList.remove('active'));
+    });
+    document.body.append(panel);
+    trigger.addEventListener('click',()=>{
+      const rect=trigger.getBoundingClientRect();
+      panel.style.top=Math.min(rect.bottom+8,window.innerHeight-250)+'px';
+      panel.style.right=Math.max(8,window.innerWidth-rect.right)+'px';
+      panel.classList.toggle('active');
+    });
+    document.addEventListener('click',event=>{
+      if(!panel.contains(event.target)&&event.target!==trigger)panel.classList.remove('active');
+    });
+    document.addEventListener('keydown',event=>{if(event.key==='Escape')panel.classList.remove('active');});
+  }
+
   function boot() {
     addStyles();
     initPersonalRoom();
@@ -935,6 +977,7 @@
     initConstellation();
     initTranslation();
     initMiniWorlds();
+    initFeatureMenu();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
