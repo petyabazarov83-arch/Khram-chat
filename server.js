@@ -697,6 +697,7 @@ async function deliverDueCapsules() {
 const BOT_UID = 'bot-assistant';
 // Active group-call roster: groupId -> Set of authenticated participant UIDs.
 const activeGroupCalls = new Map();
+const pendingDirectCalls = new Map();
 
 io.on('connection', (socket) => {
   socket.userData = socket.authUser || null;
@@ -791,6 +792,26 @@ io.on('connection', (socket) => {
       socket.emit('chat-error', { error: error.message || 'Не удалось сохранить сообщение.' });
     }
   });
+
+  async function acknowledgeMessage(data, status) {
+    const actor = socket.authUser;
+    if (!actor || !chatStore || !data || !data.msgId || !data.targetUid) return;
+    try {
+      const updated = await chatStore.updateMessageStatus(actor, data, status);
+      if (updated) {
+        io.to(updated.senderUid).emit('message-status', {
+          msgId: updated.id,
+          chatId: actor.uid,
+          status: updated.status
+        });
+      }
+    } catch (error) {
+      console.warn('Не удалось обновить статус сообщения:', error.message);
+    }
+  }
+
+  socket.on('message-delivered', data => acknowledgeMessage(data, 'delivered'));
+  socket.on('message-read', data => acknowledgeMessage(data, 'read'));
 
   socket.on('edit-message', async (data) => {
     const actor = socket.authUser;
@@ -892,18 +913,58 @@ io.on('connection', (socket) => {
   // WebRTC Сигналинг: отправитель определяется только серверной сессией.
   socket.on('call-user', async (data) => {
     if (!(await canRelaySignal(data, 'offer'))) return;
-    io.to(String(data.targetUid)).emit('incoming-call', {
+    const targetUid = String(data.targetUid);
+    const callId = String(data.callId || ('call-' + require('crypto').randomUUID()));
+    const callInfo = {
+      callId,
+      caller: { uid: socket.authUser.uid, username: socket.authUser.username },
+      targetUid,
+      timer: null
+    };
+    callInfo.timer = setTimeout(async () => {
+      if (!pendingDirectCalls.has(callId)) return;
+      pendingDirectCalls.delete(callId);
+      try {
+        const missed = await chatStore.saveMessage(socket.authUser, {
+          id: 'call-log-' + require('crypto').randomUUID(),
+          targetUid,
+          isGroup: false,
+          type: 'call_event',
+          callStatus: 'missed',
+          callId,
+          content: 'Пропущенный звонок',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        });
+        io.to(targetUid).emit('chat message', missed.message);
+        io.to(socket.authUser.uid).emit('chat message', missed.message);
+      } catch (error) {
+        console.warn('Не удалось сохранить пропущенный звонок:', error.message);
+      }
+      io.to(socket.authUser.uid).emit('call-timeout', { callId, targetUid });
+      io.to(targetUid).emit('call-timeout', { callId, fromUid: socket.authUser.uid });
+    }, 80000);
+    if (typeof callInfo.timer.unref === 'function') callInfo.timer.unref();
+    pendingDirectCalls.set(callId, callInfo);
+    io.to(targetUid).emit('incoming-call', {
+      callId,
       fromUid: socket.authUser.uid,
       fromName: socket.authUser.username,
       offer: data.offer,
       isGroup: Boolean(data.isGroup),
-      targetUid: String(data.targetUid)
+      targetUid
     });
   });
 
   socket.on('make-answer', async (data) => {
     if (!(await canRelaySignal(data, 'answer'))) return;
+    const callId = String(data.callId || '');
+    const pending = pendingDirectCalls.get(callId);
+    if (pending) {
+      clearTimeout(pending.timer);
+      pendingDirectCalls.delete(callId);
+    }
     io.to(String(data.targetUid)).emit('call-answered', {
+      callId,
       fromUid: socket.authUser.uid,
       answer: data.answer
     });
@@ -1005,7 +1066,13 @@ io.on('connection', (socket) => {
 
   socket.on('end-call', async (data) => {
     if (!(await canRelaySignal(data))) return;
-    io.to(String(data.targetUid)).emit('call-ended', { fromUid: socket.authUser.uid });
+    const callId = String(data.callId || '');
+    const pending = pendingDirectCalls.get(callId);
+    if (pending) {
+      clearTimeout(pending.timer);
+      pendingDirectCalls.delete(callId);
+    }
+    io.to(String(data.targetUid)).emit('call-ended', { callId, fromUid: socket.authUser.uid });
   });
 
   socket.on('disconnect', () => {
