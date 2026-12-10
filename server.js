@@ -62,7 +62,8 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.get('/api/ice-config', (req, res) => {
   const iceServers = [
     { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' }
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' }
   ];
   const turnUrls = String(process.env.TURN_URLS || process.env.TURN_URL || '')
     .split(',')
