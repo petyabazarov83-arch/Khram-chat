@@ -12,6 +12,7 @@ const { normalizeChatAtmosphere } = require('./chatAtmosphere');
 const { normalizeVoicePreferences } = require('./voicePreferences');
 const { normalizeCapsule } = require('./timeCapsule');
 const { normalizeBoardItem } = require('./boardItem');
+const { normalizeChronicleEntry } = require('./chronicleEntry');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -198,6 +199,77 @@ app.put('/api/room', auth.httpAuth, async (req, res) => {
 
 
 
+
+
+app.get('/api/chronicle/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) return res.status(403).json({ error: 'Нет доступа к летописи этого чата.' });
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'SELECT id,emoji,kind,title,detail,event_date AS "eventDate",creator_uid AS "creatorUid",creator_name AS "creatorName",created_at AS "createdAt" FROM chat_chronicle WHERE chat_id=$1 AND is_group=$2 ORDER BY event_date ASC,created_at ASC LIMIT 200',
+      [chatId, isGroup]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ entries: result.rows });
+  } catch (error) {
+    console.error('Не удалось загрузить летопись:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить летопись.' });
+  }
+});
+
+app.post('/api/chronicle/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  let entry;
+  try { entry = normalizeChronicleEntry(req.body); }
+  catch (error) { return res.status(400).json({ error: error.message || 'Некорректная запись летописи.' }); }
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) return res.status(403).json({ error: 'Нет доступа к летописи этого чата.' });
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const count = await auth.pool.query('SELECT COUNT(*)::int AS count FROM chat_chronicle WHERE chat_id=$1 AND is_group=$2', [chatId, isGroup]);
+    if (count.rows[0].count >= 200) return res.status(429).json({ error: 'В летописи может быть не более 200 записей.' });
+    const id = crypto.randomUUID();
+    const result = await auth.pool.query(
+      'INSERT INTO chat_chronicle (id,chat_id,is_group,creator_uid,creator_name,emoji,kind,title,detail,event_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,emoji,kind,title,detail,event_date AS "eventDate",creator_uid AS "creatorUid",creator_name AS "creatorName",created_at AS "createdAt"',
+      [id,chatId,isGroup,req.authUser.uid,req.authUser.username,entry.emoji,entry.kind,entry.title,entry.detail,entry.eventDate]
+    );
+    if (isGroup) io.to(targetUid).emit('chronicle-updated',{chatId:targetUid,isGroup:true});
+    else {
+      io.to(req.authUser.uid).emit('chronicle-updated',{chatId:targetUid,isGroup:false});
+      io.to(targetUid).emit('chronicle-updated',{chatId:req.authUser.uid,isGroup:false});
+    }
+    res.status(201).json({ entry: result.rows[0] });
+  } catch (error) {
+    console.error('Не удалось добавить запись в летопись:', error.message);
+    res.status(500).json({ error: 'Не удалось добавить запись.' });
+  }
+});
+
+app.delete('/api/chronicle/:targetUid/:entryId', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const entryId = String(req.params.entryId || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) return res.status(403).json({ error: 'Нет доступа к летописи этого чата.' });
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'DELETE FROM chat_chronicle c WHERE c.id=$1 AND c.chat_id=$2 AND c.is_group=$3 AND (c.creator_uid=$4 OR EXISTS (SELECT 1 FROM chat_groups g WHERE g.id=c.chat_id AND g.owner_uid=$4)) RETURNING c.id',
+      [entryId,chatId,isGroup,req.authUser.uid]
+    );
+    if (!result.rowCount) return res.status(403).json({ error: 'Удалить запись может её автор или владелец группы.' });
+    if (isGroup) io.to(targetUid).emit('chronicle-updated',{chatId:targetUid,isGroup:true});
+    else {
+      io.to(req.authUser.uid).emit('chronicle-updated',{chatId:targetUid,isGroup:false});
+      io.to(targetUid).emit('chronicle-updated',{chatId:req.authUser.uid,isGroup:false});
+    }
+    res.json({ deleted: true });
+  } catch (error) {
+    console.error('Не удалось удалить запись летописи:', error.message);
+    res.status(500).json({ error: 'Не удалось удалить запись.' });
+  }
+});
 
 app.get('/api/boards/:targetUid', auth.httpAuth, async (req, res) => {
   const targetUid = String(req.params.targetUid || '');
