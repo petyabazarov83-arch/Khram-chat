@@ -25,6 +25,7 @@ function createChatStore(pool, objectStorage = null) {
       senderName: actor.username,
       targetUid,
       isGroup,
+      status: message.type === 'call_event' ? undefined : (message.status || 'sent'),
       timestamp: typeof message.timestamp === 'string' ? message.timestamp.slice(0, 8) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
     if (payload.storageKey) {
