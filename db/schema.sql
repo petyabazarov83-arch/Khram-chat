@@ -83,3 +83,11 @@ CREATE TABLE IF NOT EXISTS user_chat_preferences (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_uid, chat_id)
 );
+
+
+-- Private per-account interface preferences, including voice message appearance.
+CREATE TABLE IF NOT EXISTS user_preferences (
+  user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+  preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
