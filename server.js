@@ -5,9 +5,6 @@ const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
 const { createAuth } = require('./auth');
-const os = require('os');
-const { createObjectStorage } = require('./storage');
-const objectStorage = createObjectStorage();
 
 const app = express();
 app.set('trust proxy', 1);
@@ -19,12 +16,9 @@ if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
-const tempUploadDir = path.join(os.tmpdir(), 'khram-uploads');
-if (objectStorage && !fs.existsSync(tempUploadDir)) fs.mkdirSync(tempUploadDir, { recursive: true });
-
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, objectStorage ? tempUploadDir : uploadDir);
+    cb(null, uploadDir);
   },
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname) || '.bin';
@@ -79,27 +73,6 @@ app.post('/upload', (req, res) => auth.httpAuth(req, res, () => {
     }
     if (!req.file) return res.status(400).json({ error: 'Файл не был выбран или не загрузился.' });
 
-    if (objectStorage) {
-      try {
-        const stored = await objectStorage.upload(req.file);
-        await fs.promises.unlink(req.file.path).catch(() => {});
-        return res.json({
-          url: stored.url,
-          storageKey: stored.key,
-          fileName: req.file.originalname,
-          fileType: req.file.mimetype || 'application/octet-stream',
-          fileSize: req.file.size
-        });
-      } catch (storageError) {
-        await fs.promises.unlink(req.file.path).catch(() => {});
-        console.error('Ошибка объектного хранилища:', storageError.message);
-        return res.status(502).json({ error: 'Не удалось сохранить файл в постоянном хранилище.' });
-      }
-    }
-
-    if (process.env.REQUIRE_AUTH === 'true') {
-      return res.status(503).json({ error: 'Постоянное файловое хранилище не настроено.' });
-    }
     const fileUrl = '/uploads/' + encodeURIComponent(req.file.filename);
     res.json({
       url: fileUrl,
@@ -124,7 +97,21 @@ const io = new Server(server, {
 const users = new Map();
 const { createChatStore } = require('./chatStore');
 const auth = createAuth({ app, io });
-const chatStore = auth.pool ? createChatStore(auth.pool, objectStorage) : null;
+
+app.get('/healthz', (req, res) => {
+  res.status(200).json({ ok: true, service: 'khram' });
+});
+
+app.get('/readyz', async (req, res) => {
+  if (!auth.pool) return res.status(503).json({ ok: false, database: 'not-configured' });
+  try {
+    await auth.pool.query('SELECT 1');
+    return res.status(200).json({ ok: true, database: 'ready' });
+  } catch {
+    return res.status(503).json({ ok: false, database: 'unavailable' });
+  }
+});
+const chatStore = auth.pool ? createChatStore(auth.pool) : null;
 
 const BOT_UID = 'bot-assistant';
 
@@ -428,7 +415,6 @@ async function generateBotResponse(userText, history = []) {
 
 const PORT = process.env.PORT || 3000;
 auth.initialize().then(() => {
-  if (process.env.REQUIRE_AUTH === 'true' && !objectStorage) throw new Error('Для production требуется S3-совместимое постоянное хранилище файлов.');
   server.listen(PORT, () => console.log(`Сервер ХРАМ запущен на порту ${PORT}`));
 }).catch(error => {
   console.error('Не удалось инициализировать базу аккаунтов:', error.message);
