@@ -1484,11 +1484,28 @@
       if (label) label.textContent = 'Обрабатываем изображение…';
       try {
         const avatar = await normalizeAvatarFile(file);
-        myProfile.avatar = avatar;
-        localStorage.setItem('khram_avatar', avatar);
+        const previousAvatar = myProfile.avatar || '';
+        const token = localStorage.getItem('khram_token') || '';
+        const response = await fetch('/api/auth/profile', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({
+            username: document.getElementById('username-input').value.trim() || myProfile.username || 'Путник',
+            avatar,
+            phone: document.getElementById('phone-input').value.trim(),
+            phoneSearchEnabled: document.getElementById('phone-search-enabled').checked
+          })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.user) throw new Error(result.error || 'Сервер не сохранил аватарку.');
+        myProfile = result.user;
+        localStorage.setItem('khram_avatar', myProfile.avatar || '');
+        localStorage.setItem('khram_username', myProfile.username);
         updateMyAvatarDisplay();
-        socket.emit('register', myProfile);
-        if (label) label.textContent = 'Аватарка загружена';
+        contacts = contacts.map(contact => ({ ...contact, avatar: contact.uid === myProfile.uid ? myProfile.avatar : contact.avatar }));
+        localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
+        socket.emit('profile-updated', { avatar: myProfile.avatar });
+        if (label) label.textContent = 'Аватарка сохранена';
       } catch (error) {
         alert(error.message || 'Не удалось загрузить аватарку.');
         if (label) label.textContent = originalLabel;
@@ -1804,6 +1821,11 @@
       socket.emit('get-chat-history', { myUid: myProfile.uid, targetUid: targetUid, isGroup: isGroup });
       
       loadMessagesHistory(targetUid);
+      if (!isGroup) {
+        const unread = JSON.parse(localStorage.getItem(getHistoryKey(targetUid)) || '[]')
+          .filter(message => message.senderUid === targetUid && message.status !== 'read');
+        unread.forEach(message => socket.emit('message-read', { msgId: message.id, targetUid, isGroup: false }));
+      }
     }
 
     document.getElementById('close-chat-btn').addEventListener('click', () => {
@@ -1871,6 +1893,8 @@
             <video src="${escapeHTML(msg.content)}" autoplay loop muted playsinline preload="metadata"></video>
           </div>
         `;
+      } else if (msg.type === 'call_event') {
+        contentHTML = `<div class="msg-text-content" style="color:var(--text-muted);">📞 ${escapeHTML(msg.content || (msg.callStatus === 'missed' ? 'Пропущенный звонок' : 'Звонок'))}</div>`;
       } else if (msg.type === 'file') {
         const safeUrl = escapeHTML(msg.content || '');
         if (msg.fileType && msg.fileType.startsWith('image/')) {
@@ -1893,7 +1917,7 @@
       msgDiv.innerHTML = `
         <div class="msg-header">
           <span>${escapeHTML(msg.senderName || 'Пользователь')} ${msg.edited ? '<small>(изм.)</small>' : ''}</span>
-          <span>${msg.timestamp || ''}</span>
+          <span>${msg.timestamp || ''} ${isMine && msg.type !== 'call_event' ? `<small class="message-status" data-status-for="${escapeHTML(msg.id || '')}" style="color:var(--text-muted); margin-left:5px;">${msg.status === 'read' ? '✓✓ Прочитано' : msg.status === 'delivered' ? '✓✓ Доставлено' : '✓ Отправлено'}</small>` : ''}</span>
         </div>
         ${contentHTML}
         ${actionsHTML}
@@ -2114,6 +2138,21 @@
       }
     });
 
+    socket.on('user-profile-updated', data => {
+      if (!data?.uid) return;
+      contacts = contacts.map(contact => contact.uid === data.uid
+        ? { ...contact, name: data.username || contact.name, avatar: data.avatar || '' }
+        : contact);
+      localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
+      renderContacts();
+      if (currentChatUid === data.uid) {
+        const avatarEl = document.getElementById('active-chat-avatar');
+        avatarEl.innerHTML = data.avatar
+          ? `<img src="${data.avatar}" style="width:100%;height:100%;object-fit:cover;">`
+          : '👤';
+      }
+    });
+
     socket.on('chat message', (msg) => {
       if (msg && msg.senderUid !== myProfile.uid) window.khramPlayInterfaceSound?.('receive');
       let chatKeyUid;
@@ -2136,9 +2175,27 @@
 
       saveMessageToHistory(chatKeyUid, msg);
 
+      if (!msg.isGroup && msg.senderUid !== myProfile.uid && msg.senderUid !== 'bot-assistant') {
+        socket.emit(currentChatUid === chatKeyUid ? 'message-read' : 'message-delivered', {
+          msgId: msg.id,
+          targetUid: msg.senderUid,
+          isGroup: false
+        });
+      }
       if (currentChatUid === chatKeyUid) {
         appendMessageToUI(msg);
       }
+    });
+
+    socket.on('message-status', data => {
+      if (!data?.msgId || !data.chatId) return;
+      const key = getHistoryKey(data.chatId);
+      const history = JSON.parse(localStorage.getItem(key) || '[]');
+      const message = history.find(item => item.id === data.msgId);
+      if (!message) return;
+      message.status = data.status;
+      localStorage.setItem(key, JSON.stringify(history));
+      if (currentChatUid === data.chatId) appendMessageToUI(message);
     });
 
     socket.on('chat-history', (data) => {
