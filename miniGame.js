@@ -10,6 +10,7 @@ const QUESTIONS = [
 ];
 
 function normalizeAnswer(input, optionCount = 4) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Выбери один из предложенных вариантов.');
   const answerIndex = Number(input && input.answerIndex);
   if (!Number.isInteger(answerIndex) || answerIndex < 0 || answerIndex >= optionCount) {
     throw new TypeError('Выбери один из предложенных вариантов.');
