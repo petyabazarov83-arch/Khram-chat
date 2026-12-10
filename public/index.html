@@ -1023,7 +1023,7 @@
         <div id="avatar-display" class="avatar-preview">👤</div>
         <label style="color:var(--brand-color); cursor:pointer; font-size:13px;">
           Загрузить аватарку
-          <input type="file" id="avatar-input" accept="image/*" style="display:none;">
+          <input type="file" id="avatar-input" accept="image/*,.heic,.heif,.avif,.bmp,.tif,.tiff" style="display:none;">
         </label>
 
         <div style="width:100%; max-width:320px;">
@@ -1387,17 +1387,116 @@
       }
     });
 
-    document.getElementById('avatar-input').addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (file) {
+    let heicConverterPromise = null;
+    async function loadHeicConverter() {
+      if (window.heic2any) return window.heic2any;
+      if (!heicConverterPromise) {
+        heicConverterPromise = new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js';
+          script.onload = () => window.heic2any ? resolve(window.heic2any) : reject(new Error('Не удалось загрузить конвертер HEIC.'));
+          script.onerror = () => reject(new Error('Не удалось загрузить конвертер HEIC. Проверь подключение к интернету.'));
+          document.head.appendChild(script);
+        });
+      }
+      return heicConverterPromise;
+    }
+
+    function readFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = (evt) => {
-          myProfile.avatar = evt.target.result;
-          localStorage.setItem('khram_avatar', myProfile.avatar);
-          updateMyAvatarDisplay();
-          socket.emit('register', myProfile);
-        };
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Не удалось прочитать изображение.'));
         reader.readAsDataURL(file);
+      });
+    }
+
+    function loadAvatarImage(source) {
+      return new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error('Браузер не смог открыть этот формат изображения.'));
+        image.src = source;
+      });
+    }
+
+    async function normalizeAvatarFile(file) {
+      if (!file || (!file.type.startsWith('image/') && !/\\.(heic|heif|avif|jpe?g|png|gif|webp|bmp|tiff?)$/i.test(file.name))) {
+        throw new Error('Выбери файл изображения.');
+      }
+      if (file.size > 25 * 1024 * 1024) throw new Error('Изображение слишком большое. Максимум — 25 МБ.');
+      let source;
+      try {
+        source = await readFileAsDataUrl(file);
+        let image;
+        try {
+          image = await loadAvatarImage(source);
+        } catch (decodeError) {
+          if (!/\\.(heic|heif)$/i.test(file.name) && !/image\\/(heic|heif)/i.test(file.type)) throw decodeError;
+          const heic2any = await loadHeicConverter();
+          const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.9 });
+          const jpegBlob = Array.isArray(converted) ? converted[0] : converted;
+          source = await readFileAsDataUrl(jpegBlob);
+          image = await loadAvatarImage(source);
+        }
+
+        let width = image.naturalWidth || image.width;
+        let height = image.naturalHeight || image.height;
+        if (!width || !height) throw new Error('В изображении нет данных для отображения.');
+        const maxSide = 512;
+        const scale = Math.min(1, maxSide / Math.max(width, height));
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Не удалось обработать изображение на этом устройстве.');
+        canvas.width = width;
+        canvas.height = height;
+        context.drawImage(image, 0, 0, width, height);
+
+        let blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+        while (blob && blob.size > 220 * 1024 && Math.max(canvas.width, canvas.height) > 160) {
+          const nextWidth = Math.max(1, Math.round(canvas.width * 0.8));
+          const nextHeight = Math.max(1, Math.round(canvas.height * 0.8));
+          const smaller = document.createElement('canvas');
+          smaller.width = nextWidth;
+          smaller.height = nextHeight;
+          smaller.getContext('2d').drawImage(canvas, 0, 0, nextWidth, nextHeight);
+          canvas.width = nextWidth;
+          canvas.height = nextHeight;
+          canvas.getContext('2d').drawImage(smaller, 0, 0);
+          blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.76));
+        }
+        if (!blob) throw new Error('Не удалось преобразовать изображение.');
+        if (blob.size > 240 * 1024) throw new Error('Изображение слишком сложное. Попробуй выбрать фото поменьше.');
+        return await readFileAsDataUrl(blob);
+      } catch (error) {
+        throw new Error(error.message || 'Не удалось обработать изображение.');
+      }
+    }
+
+    document.getElementById('avatar-input').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const input = e.target;
+      const label = input.closest('label');
+      const originalLabel = label ? label.textContent : '';
+      if (label) label.textContent = 'Обрабатываем изображение…';
+      try {
+        const avatar = await normalizeAvatarFile(file);
+        myProfile.avatar = avatar;
+        localStorage.setItem('khram_avatar', avatar);
+        updateMyAvatarDisplay();
+        socket.emit('register', myProfile);
+        if (label) label.textContent = 'Аватарка загружена';
+      } catch (error) {
+        alert(error.message || 'Не удалось загрузить аватарку.');
+        if (label) label.textContent = originalLabel;
+      } finally {
+        input.value = '';
+        if (label && label.textContent === 'Аватарка загружена') {
+          setTimeout(() => { label.textContent = originalLabel; }, 1800);
+        }
       }
     });
 
