@@ -539,7 +539,7 @@
     const status=make('div','khram-room-status');const list=make('div','khram-board-list');
     form.append(row,detail,submit,status);dialog.append(form,list);overlay.append(dialog);document.body.append(overlay);
     let activeChat=null;
-    function apiUrl(){return '/api/boards/'+encodeURIComponent(activeChat.uid)+'?isGroup='+String(activeChat.isGroup);}
+    function apiUrl(itemId){return '/api/boards/'+encodeURIComponent(activeChat.uid)+(itemId?'/'+encodeURIComponent(itemId):'')+'?isGroup='+String(activeChat.isGroup);}
     async function load(){
       if(!activeChat)return;
       list.replaceChildren();status.textContent='Загружаем доску…';
@@ -553,11 +553,11 @@
           if(item.detail)content.append(make('p','',item.detail));
           content.append(make('small','',item.creatorName||'Участник'));
           if(item.done)card.classList.add('done');
-          check.addEventListener('click',async()=>{try{await request(apiUrl().replace('/api/boards/','/api/boards/')+'/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({done:!item.done})});await load();}catch(error){status.textContent=error.message;}});
+          check.addEventListener('click',async()=>{try{await request(apiUrl(item.id),{method:'PATCH',body:JSON.stringify({done:!item.done})});await load();}catch(error){status.textContent=error.message;}});
           card.append(check,content);
           if(item.creatorUid===localStorage.getItem('khram_uid')){
             const del=make('button','khram-board-delete','×');del.type='button';del.title='Удалить карточку';
-            del.addEventListener('click',async()=>{try{await request(apiUrl().replace('/api/boards/','/api/boards/')+'/'+encodeURIComponent(item.id),{method:'DELETE'});await load();}catch(error){status.textContent=error.message;}});
+            del.addEventListener('click',async()=>{try{await request(apiUrl(item.id),{method:'DELETE'});await load();}catch(error){status.textContent=error.message;}});
             card.append(del);
           }
           list.append(card);
