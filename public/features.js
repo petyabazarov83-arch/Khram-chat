@@ -281,6 +281,8 @@
       .khram-chronicle-entry time,.khram-chronicle-entry small{font-size:11px;color:var(--text-muted)}
       .khram-chronicle-entry p{margin:0;color:var(--text-muted);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
       .khram-chronicle-entry .khram-room-close{align-self:flex-end;width:auto;padding:0 10px}
+      .khram-chronicle-save{display:inline-flex;align-items:center;margin:5px 0 0;padding:4px 8px;border:1px solid var(--border-color);border-radius:10px;background:transparent;color:var(--text-muted);font-size:11px;cursor:pointer}
+
       .khram-constellation-overlay{display:none;position:fixed;inset:0;z-index:3500;background:rgba(0,0,0,.82);padding:12px;overflow:auto;align-items:center;justify-content:center}
       .khram-constellation-overlay.active{display:flex}
       .khram-constellation-dialog{width:min(760px,100%);max-height:calc(100dvh - 24px);overflow:auto;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:18px;padding:18px;color:var(--text-main)}
@@ -705,6 +707,35 @@
     if(window.khramSocket)window.khramSocket.on('chronicle-updated',data=>{
       if(activeChat&&overlay.classList.contains('active')&&data&&data.chatId===activeChat.uid)load();
     });
+    function decorateMessages(root){
+      root.querySelectorAll('.msg-text-content').forEach(content=>{
+        if(content.dataset.khramChronicleBound)return;
+        content.dataset.khramChronicleBound='1';
+        const save=make('button','khram-chronicle-save','📖 В летопись');save.type='button';
+        save.addEventListener('click',async()=>{
+          const chat=window.khramGetCurrentChat&&window.khramGetCurrentChat();
+          if(!chat)return;
+          const title=window.prompt('Название воспоминания:');
+          if(!title||!title.trim())return;
+          save.disabled=true;
+          try{
+            await request('/api/chronicle/'+encodeURIComponent(chat.uid)+'?isGroup='+String(chat.isGroup),{
+              method:'POST',
+              body:JSON.stringify({kind:'memory',emoji:'📖',title:title.trim(),detail:content.textContent.slice(0,400),eventDate:new Date().toISOString().slice(0,10)})
+            });
+            save.textContent='✓ В летописи';save.disabled=true;
+          }catch(error){save.textContent='📖 В летопись';save.disabled=false;window.alert(error.message);}
+        });
+        content.insertAdjacentElement('afterend',save);
+      });
+    }
+    const messageObserver=new MutationObserver(records=>{
+      records.forEach(record=>record.addedNodes.forEach(node=>{
+        if(node.nodeType===1)decorateMessages(node.matches('.msg-text-content')?node.parentElement||node:node);
+      }));
+    });
+    const messages=document.getElementById('messages');
+    if(messages){messageObserver.observe(messages,{childList:true,subtree:true});decorateMessages(messages);}
   }
 
 
