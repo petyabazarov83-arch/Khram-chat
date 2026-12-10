@@ -971,6 +971,7 @@
       <div style="display:flex; gap:6px;">
         <button class="btn-icon" id="create-group-btn" title="Создать групповой чат">👥+</button>
         <button class="btn-icon" id="sync-sim-btn" title="Поиск контактов">📱+</button>
+        <button class="btn-icon" id="search-uid-btn" title="Найти пользователя по UID">🆔</button>
       </div>
     </header>
 
@@ -1343,6 +1344,33 @@
       if (data && data.error) alert(data.error);
     });
     let activeOnlineUids = [];
+
+    document.getElementById('search-uid-btn').addEventListener('click', () => {
+      const uid = prompt('Введите UID пользователя (например, user-...):');
+      if (uid && uid.trim()) socket.emit('find-user-by-uid', { uid: uid.trim() });
+    });
+
+    socket.on('uid-search-error', (data) => {
+      alert(data && data.error ? data.error : 'Не удалось выполнить поиск по UID.');
+    });
+
+    socket.on('uid-search-result', (data) => {
+      const user = data && data.user;
+      if (!user) {
+        alert('Пользователь с таким UID не найден.');
+        return;
+      }
+      const existingIdx = contacts.findIndex(c => c.uid === user.uid);
+      if (existingIdx >= 0) {
+        contacts[existingIdx].name = user.name;
+        contacts[existingIdx].avatar = user.avatar;
+      } else {
+        contacts.push({ uid: user.uid, name: user.name, avatar: user.avatar });
+      }
+      localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
+      renderContacts();
+      alert('Пользователь найден и добавлен в контакты.');
+    });
 
     document.getElementById('sync-sim-btn').addEventListener('click', async () => {
       let extractedPhones = [];
