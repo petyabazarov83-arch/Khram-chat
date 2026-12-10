@@ -4,25 +4,28 @@ const { Server } = require('socket.io');
 const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
+const crypto = require('crypto');
 const { createAuth } = require('./auth');
+const { createLocalStorage } = require('./storage');
 
 const app = express();
 app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // Настройка папки для загрузки медиафайлов и кружочков
-const uploadDir = path.join(__dirname, 'public', 'uploads');
+const uploadDir = path.join(__dirname, 'data', 'uploads');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
+const fileStorage = createLocalStorage({ secret: process.env.AUTH_JWT_SECRET || crypto.randomBytes(32).toString('hex') });
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, uploadDir);
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname) || '.bin';
-    cb(null, 'file-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7) + ext);
+    const ext = path.extname(file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 12) || '.bin';
+    cb(null, crypto.randomUUID() + ext);
   }
 });
 
@@ -33,9 +36,20 @@ const upload = multer({
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ limit: '64kb', extended: true }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.get('/uploads/:filename', (req, res) => {
+  const filename = String(req.params.filename || '');
+  const token = String(req.query.token || '');
+  if (!fileStorage.verify(filename, token)) {
+    return res.status(403).json({ error: 'Ссылка на файл недействительна или истекла.' });
+  }
+  const safeFilename = path.basename(filename);
+  if (safeFilename !== filename) return res.sendStatus(404);
+  res.sendFile(path.join(uploadDir, safeFilename), (error) => {
+    if (error && !res.headersSent) res.sendStatus(error.statusCode === 404 ? 404 : 500);
+  });
+});
 
-app.use('/uploads', express.static(uploadDir));
+app.use(express.static(path.join(__dirname, 'public')));
 
 // ICE-конфигурация для WebRTC. TURN подключается через переменные окружения Render.
 app.get('/api/ice-config', (req, res) => {
@@ -73,10 +87,11 @@ app.post('/upload', (req, res) => auth.httpAuth(req, res, () => {
     }
     if (!req.file) return res.status(400).json({ error: 'Файл не был выбран или не загрузился.' });
 
-    const fileUrl = '/uploads/' + encodeURIComponent(req.file.filename);
+    const storageKey = 'uploads/' + req.file.filename;
+    const fileUrl = fileStorage.signedUrl(storageKey);
     res.json({
       url: fileUrl,
-      storageKey: '',
+      storageKey,
       fileName: req.file.originalname,
       fileType: req.file.mimetype || 'application/octet-stream',
       fileSize: req.file.size
@@ -111,7 +126,7 @@ app.get('/readyz', async (req, res) => {
     return res.status(503).json({ ok: false, database: 'unavailable' });
   }
 });
-const chatStore = auth.pool ? createChatStore(auth.pool) : null;
+const chatStore = auth.pool ? createChatStore(auth.pool, fileStorage) : null;
 
 const BOT_UID = 'bot-assistant';
 
