@@ -1008,8 +1008,13 @@
         </div>
 
         <div style="width:100%; max-width:320px;">
-          <label style="font-size:12px; color:var(--text-muted);">Ваш номер телефона:</label>
-          <input id="phone-input" class="input-field" placeholder="+7 999 000 00 00" />
+          <label style="font-size:12px; color:var(--text-muted);">Номер телефона для поиска (не подтверждён):</label>
+          <input id="phone-input" class="input-field" type="tel" placeholder="+79990000000" />
+          <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:12px;color:var(--text-muted);">
+            <input id="phone-search-enabled" type="checkbox" style="width:auto;margin-top:2px;flex:0 0 auto;">
+            Разрешить другим находить меня по этому номеру
+          </label>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:5px;">Без SMS номер не подтверждается. Указывайте только свой номер. Номер не показывается в результатах поиска.</div>
         </div>
 
         <button class="call-btn" id="save-profile-btn" style="width:100%; max-width:320px; justify-content:center;">Сохранить профиль</button>
@@ -1158,19 +1163,24 @@
 
   <script src="/socket.io/socket.io.js"></script>
   <script>
-    const socket = io();
+    const socket = io({ auth: { token: localStorage.getItem('khram_token') || '' } });
+    socket.on('connect_error', (error) => {
+      if (error && ['AUTH_REQUIRED', 'AUTH_NOT_CONFIGURED'].includes(error.message)) location.replace('/login.html');
+    });
 
     let myProfile = {
       uid: localStorage.getItem('khram_uid') || ('khram-user-' + Math.random().toString(36).substring(2, 8)),
       username: localStorage.getItem('khram_username') || 'Путник',
       avatar: localStorage.getItem('khram_avatar') || '',
-      phone: localStorage.getItem('khram_phone') || ''
+      phone: localStorage.getItem('khram_phone') || '',
+      phoneSearchEnabled: localStorage.getItem('khram_phone_search_enabled') === 'true'
     };
     localStorage.setItem('khram_uid', myProfile.uid);
 
     document.getElementById('my-uid').textContent = myProfile.uid;
     document.getElementById('username-input').value = myProfile.username;
     document.getElementById('phone-input').value = myProfile.phone;
+    document.getElementById('phone-search-enabled').checked = Boolean(myProfile.phoneSearchEnabled);
 
     function updateMyAvatarDisplay() {
       if (myProfile.avatar) {
@@ -1183,13 +1193,34 @@
       socket.emit('register', myProfile);
     });
 
-    document.getElementById('save-profile-btn').addEventListener('click', () => {
-      myProfile.username = document.getElementById('username-input').value.trim() || 'Путник';
-      myProfile.phone = document.getElementById('phone-input').value.trim();
-      localStorage.setItem('khram_username', myProfile.username);
-      localStorage.setItem('khram_phone', myProfile.phone);
-      socket.emit('register', myProfile);
-      alert('Профиль сохранен!');
+    document.getElementById('save-profile-btn').addEventListener('click', async () => {
+      const username = document.getElementById('username-input').value.trim() || 'Путник';
+      const token = localStorage.getItem('khram_token') || '';
+      try {
+        const response = await fetch('/api/auth/profile', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({
+            username,
+            avatar: myProfile.avatar || '',
+            phone: document.getElementById('phone-input').value.trim(),
+            phoneSearchEnabled: document.getElementById('phone-search-enabled').checked
+          })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.user) throw new Error(result.error || 'Не удалось сохранить профиль.');
+        myProfile = result.user;
+        localStorage.setItem('khram_uid', myProfile.uid);
+        localStorage.setItem('khram_username', myProfile.username);
+        localStorage.setItem('khram_avatar', myProfile.avatar || '');
+        localStorage.setItem('khram_phone', myProfile.phone || '');
+        localStorage.setItem('khram_phone_search_enabled', String(Boolean(myProfile.phoneSearchEnabled)));
+        localStorage.setItem('khram_role', myProfile.role || 'user');
+        alert('Профиль сохранён.');
+        location.reload();
+      } catch (error) {
+        alert(error.message || 'Не удалось сохранить профиль.');
+      }
     });
 
     document.getElementById('avatar-input').addEventListener('change', (e) => {
@@ -1298,8 +1329,18 @@
     });
 
     // КОНТАКТЫ И ПОИСК
-    let contacts = JSON.parse(localStorage.getItem('khram_contacts') || '[]');
-    let myGroups = JSON.parse(localStorage.getItem('khram_groups') || '[]');
+    let contacts = JSON.parse(localStorage.getItem('khram_contacts_' + myProfile.uid) || '[]');
+    let myGroups = JSON.parse(localStorage.getItem('khram_groups_' + myProfile.uid) || '[]');
+    socket.on('my-groups', (serverGroups) => {
+      if (!Array.isArray(serverGroups)) return;
+      myGroups = serverGroups;
+      localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
+      renderContacts();
+    });
+    socket.on('chat-error', (data) => {
+      console.warn('Ошибка чата:', data && data.error);
+      if (data && data.error) alert(data.error);
+    });
     let activeOnlineUids = [];
 
     document.getElementById('sync-sim-btn').addEventListener('click', async () => {
@@ -1335,6 +1376,10 @@
       reader.readAsText(file);
     });
 
+    socket.on('phone-search-error', (data) => {
+      alert(data && data.error ? data.error : 'Не удалось выполнить поиск по номерам.');
+    });
+
     socket.on('contacts-synced', (foundContacts) => {
       let newCount = 0;
       foundContacts.forEach(fc => {
@@ -1349,7 +1394,7 @@
           }
         }
       });
-      localStorage.setItem('khram_contacts', JSON.stringify(contacts));
+      localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
       renderContacts();
       alert(newCount > 0 ? `🎉 Найдено новых пользователей: ${newCount}!` : 'Поиск завершен.');
     });
@@ -1404,7 +1449,7 @@
     let isCurrentGroup = false;
 
     function getHistoryKey(targetUid) {
-      return `khram_history_${targetUid}`;
+      return `khram_history_${myProfile.uid}_${targetUid}`;
     }
 
     function openChat(targetUid, name, avatar, isGroup) {
@@ -1647,7 +1692,7 @@
     async function uploadFileToServer(file) {
       const formData = new FormData();
       formData.append('file', file, file.name || 'attachment');
-      const response = await fetch('/upload', { method: 'POST', body: formData });
+      const response = await fetch('/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') }, body: formData });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.url) {
         throw new Error(result.error || 'Сервер не смог сохранить файл.');
@@ -1675,6 +1720,7 @@
           isGroup: targetIsGroup,
           type: 'file',
           content: uploadResult.url,
+          storageKey: uploadResult.storageKey || '',
           fileName: file.name,
           fileType: file.type,
           fileSize: file.size,
@@ -1705,7 +1751,7 @@
             name: msg.senderName || 'Пользователь',
             avatar: ''
           });
-          localStorage.setItem('khram_contacts', JSON.stringify(contacts));
+          localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
           renderContacts();
         }
       }
@@ -1738,10 +1784,10 @@
 
         if (isCurrentGroup) {
           myGroups = myGroups.filter(g => g.id !== currentChatUid);
-          localStorage.setItem('khram_groups', JSON.stringify(myGroups));
+          localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
         } else {
           contacts = contacts.filter(c => c.uid !== currentChatUid);
-          localStorage.setItem('khram_contacts', JSON.stringify(contacts));
+          localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
         }
 
         socket.emit('delete-chat', { chatId: currentChatUid, isGroup: isCurrentGroup, userUid: myProfile.uid });
@@ -1798,7 +1844,7 @@
     socket.on('group-created', (group) => {
       if (!myGroups.some(g => g.id === group.id)) {
         myGroups.push(group);
-        localStorage.setItem('khram_groups', JSON.stringify(myGroups));
+        localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
         renderContacts();
       }
     });
@@ -1898,6 +1944,7 @@
               isGroup: targetIsGroup,
               type: 'audio',
               content: uploadResult.url,
+          storageKey: uploadResult.storageKey || '',
               fileName: file.name,
               fileType: mimeType,
               fileSize: file.size,
@@ -2064,6 +2111,7 @@
               isGroup: targetIsGroup,
               type: 'circle',
               content: uploadResult.url,
+          storageKey: uploadResult.storageKey || '',
               fileName: file.name,
               fileType: mimeType,
               fileSize: file.size,

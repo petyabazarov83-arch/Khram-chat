@@ -1,0 +1,161 @@
+const crypto = require('crypto');
+
+function createChatStore(pool, objectStorage = null) {
+  if (!pool) throw new Error('Для постоянного хранения нужна PostgreSQL.');
+  const directChatId = (a, b) => [String(a), String(b)].sort().join('_');
+
+  async function saveMessage(actor, message) {
+    if (!actor || !message) throw new Error('Не удалось определить отправителя.');
+    const isGroup = Boolean(message.isGroup);
+    const targetUid = String(message.targetUid || '');
+    if (!targetUid || targetUid.length > 180) throw new Error('Некорректный получатель.');
+    if (typeof message.content !== 'string' || message.content.length > 100000) throw new Error('Сообщение слишком большое.');
+    if (isGroup) {
+      const membership = await pool.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [targetUid, actor.uid]);
+      if (!membership.rowCount) throw new Error('Вы не состоите в этой группе.');
+    } else if (targetUid !== 'bot-assistant') {
+      const recipient = await pool.query('SELECT 1 FROM users WHERE uid=$1', [targetUid]);
+      if (!recipient.rowCount) throw new Error('Получатель не найден.');
+    }
+    const chatId = isGroup ? targetUid : directChatId(actor.uid, targetUid);
+    const payload = {
+      ...message,
+      id: String(message.id || ('msg-' + crypto.randomUUID())).slice(0, 180),
+      senderUid: actor.uid,
+      senderName: actor.username,
+      targetUid,
+      isGroup,
+      timestamp: typeof message.timestamp === 'string' ? message.timestamp.slice(0, 8) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+    if (payload.storageKey) {
+      if (!objectStorage || !/^uploads\/[a-f0-9-]+[.a-z0-9]*$/i.test(payload.storageKey)) throw new Error('Файл не привязан к постоянному хранилищу.');
+      payload.content = await objectStorage.signedUrl(payload.storageKey);
+    }
+    const result = await pool.query(
+      'INSERT INTO messages (id,chat_id,sender_uid,target_uid,is_group,payload) VALUES ($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT (id) DO NOTHING RETURNING payload',
+      [payload.id, chatId, actor.uid, targetUid, isGroup, JSON.stringify(payload)]
+    );
+    if (!result.rowCount) throw new Error('Сообщение с таким идентификатором уже существует.');
+    await pool.query('DELETE FROM hidden_chats WHERE user_uid = ANY($1::text[]) AND chat_id=$2', [[actor.uid, ...(isGroup ? [] : [targetUid])], chatId]);
+    return { chatId, message: payload };
+  }
+
+  async function saveBotReply(actor, reply) {
+    const chatId = directChatId(actor.uid, 'bot-assistant');
+    await pool.query(
+      'INSERT INTO messages (id,chat_id,sender_uid,target_uid,is_group,payload) VALUES ($1,$2,$3,$4,false,$5::jsonb) ON CONFLICT (id) DO NOTHING',
+      [reply.id, chatId, actor.uid, actor.uid, JSON.stringify(reply)]
+    );
+  }
+
+  async function getHistory(actor, targetUid, isGroup) {
+    if (!actor || !targetUid) throw new Error('Не удалось определить чат.');
+    let chatId;
+    if (isGroup) {
+      const membership = await pool.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [targetUid, actor.uid]);
+      if (!membership.rowCount) throw new Error('У вас нет доступа к этой группе.');
+      chatId = targetUid;
+    } else {
+      if (targetUid !== 'bot-assistant') {
+        const recipient = await pool.query('SELECT 1 FROM users WHERE uid=$1', [targetUid]);
+        if (!recipient.rowCount) throw new Error('Пользователь не найден.');
+      }
+      chatId = directChatId(actor.uid, targetUid);
+      const hidden = await pool.query('SELECT 1 FROM hidden_chats WHERE user_uid=$1 AND chat_id=$2', [actor.uid, chatId]);
+      if (hidden.rowCount) return [];
+    }
+    const result = await pool.query('SELECT payload FROM messages WHERE chat_id=$1 ORDER BY created_at DESC LIMIT 500', [chatId]);
+    const messages = result.rows.reverse().map(row => row.payload);
+    if (objectStorage) {
+      for (const message of messages) {
+        if (message && message.storageKey) {
+          try { message.content = await objectStorage.signedUrl(message.storageKey); }
+          catch { message.content = ''; message.fileUnavailable = true; }
+        }
+      }
+    }
+    return messages;
+  }
+
+  async function editMessage(actor, data) {
+    if (!actor || !data || !data.msgId || !data.targetUid || typeof data.newContent !== 'string' || data.newContent.length > 100000) return null;
+    const chatId = data.isGroup ? String(data.targetUid) : directChatId(actor.uid, data.targetUid);
+    if (data.isGroup) {
+      const membership = await pool.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [chatId, actor.uid]);
+      if (!membership.rowCount) return null;
+    }
+    const result = await pool.query(
+      "UPDATE messages SET payload=jsonb_set(payload, '{content}', to_jsonb($1::text), true) || jsonb_build_object('edited', true), edited_at=NOW() WHERE id=$2 AND chat_id=$3 AND sender_uid=$4 RETURNING id",
+      [data.newContent, data.msgId, chatId, actor.uid]
+    );
+    return result.rowCount > 0 ? chatId : null;
+  }
+
+  async function deleteMessage(actor, data) {
+    if (!actor || !data || !data.msgId || !data.targetUid) return null;
+    const chatId = data.isGroup ? String(data.targetUid) : directChatId(actor.uid, data.targetUid);
+    if (data.isGroup) {
+      const membership = await pool.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [chatId, actor.uid]);
+      if (!membership.rowCount) return null;
+    }
+    const result = await pool.query('DELETE FROM messages WHERE id=$1 AND chat_id=$2 AND sender_uid=$3 RETURNING id', [data.msgId, chatId, actor.uid]);
+    return result.rowCount > 0 ? chatId : null;
+  }
+
+  async function createGroup(actor, data) {
+    if (!actor) throw new Error('Требуется авторизация.');
+    const name = String(data && data.name || 'Новая группа').trim().slice(0, 80) || 'Новая группа';
+    const requested = Array.isArray(data && data.members) ? data.members.map(String) : [];
+    const members = Array.from(new Set([...requested, actor.uid])).slice(0, 100);
+    const found = await pool.query('SELECT uid FROM users WHERE uid = ANY($1::text[])', [members]);
+    if (found.rowCount !== members.length) throw new Error('В списке есть неизвестный пользователь.');
+    const groupId = 'group-' + crypto.randomUUID();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('INSERT INTO chat_groups (id,name,owner_uid) VALUES ($1,$2,$3)', [groupId, name, actor.uid]);
+      for (const uid of members) await client.query('INSERT INTO group_members (group_id,user_uid,role) VALUES ($1,$2,$3)', [groupId, uid, uid === actor.uid ? 'owner' : 'member']);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+    return { id: groupId, name, members, ownerUid: actor.uid };
+  }
+
+  async function canSignalTarget(actor, targetUid) {
+    if (!actor || !targetUid || typeof targetUid !== 'string' || targetUid.length > 180 || targetUid === actor.uid) return false;
+    const result = await pool.query('SELECT 1 FROM users WHERE uid=$1 LIMIT 1', [targetUid]);
+    return result.rowCount > 0;
+  }
+
+  async function getGroups(actor) {
+    const result = await pool.query(
+      'SELECT g.id,g.name,g.owner_uid,ARRAY_AGG(gm.user_uid ORDER BY gm.user_uid) AS members FROM chat_groups g JOIN group_members gm ON gm.group_id=g.id WHERE EXISTS (SELECT 1 FROM group_members mine WHERE mine.group_id=g.id AND mine.user_uid=$1) GROUP BY g.id ORDER BY g.created_at DESC',
+      [actor.uid]
+    );
+    return result.rows.map(row => ({ id: row.id, name: row.name, ownerUid: row.owner_uid, members: row.members || [] }));
+  }
+
+  async function deleteGroup(actor, groupId) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query('DELETE FROM chat_groups WHERE id=$1 AND owner_uid=$2 RETURNING id', [groupId, actor.uid]);
+      if (result.rowCount) await client.query('DELETE FROM messages WHERE chat_id=$1', [groupId]);
+      await client.query('COMMIT');
+      return result.rowCount > 0;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async function hideDirectChat(actor, otherUid) {
+    if (!actor || !otherUid || otherUid === actor.uid) return;
+    await pool.query('INSERT INTO hidden_chats (user_uid,chat_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [actor.uid, directChatId(actor.uid, otherUid)]);
+  }
+
+  return { saveMessage, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, deleteGroup, hideDirectChat, canSignalTarget };
+}
+module.exports = { createChatStore };

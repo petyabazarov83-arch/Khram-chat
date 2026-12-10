@@ -1,0 +1,66 @@
+-- ХРАМ: схема аккаунтов, групп, сообщений и локально скрытых чатов.
+CREATE TABLE IF NOT EXISTS users (
+  id BIGSERIAL PRIMARY KEY,
+  uid TEXT NOT NULL UNIQUE,
+  phone TEXT UNIQUE,
+  username TEXT NOT NULL DEFAULT 'Путник',
+  username_norm TEXT,
+  password_hash TEXT,
+  recovery_code_hash TEXT,
+  phone_search_enabled BOOLEAN NOT NULL DEFAULT false,
+  avatar TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'owner', 'test')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS users_single_owner
+  ON users (role) WHERE role = 'owner';
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_norm_unique
+  ON users (username_norm) WHERE username_norm IS NOT NULL;
+CREATE INDEX IF NOT EXISTS users_phone_search
+  ON users (phone) WHERE phone_search_enabled = true;
+
+CREATE TABLE IF NOT EXISTS auth_audit (
+  id BIGSERIAL PRIMARY KEY,
+  actor_uid TEXT,
+  action TEXT NOT NULL,
+  target_uid TEXT,
+  details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS chat_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  owner_uid TEXT NOT NULL REFERENCES users(uid),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS group_members (
+  group_id TEXT NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE,
+  user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'member',
+  PRIMARY KEY (group_id, user_uid)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  sender_uid TEXT NOT NULL REFERENCES users(uid),
+  target_uid TEXT NOT NULL,
+  is_group BOOLEAN NOT NULL DEFAULT false,
+  payload JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  edited_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS messages_chat_created
+  ON messages (chat_id, created_at);
+
+CREATE TABLE IF NOT EXISTS hidden_chats (
+  user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  chat_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_uid, chat_id)
+);

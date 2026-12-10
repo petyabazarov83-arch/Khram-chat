@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0b0e14">
+<title>Вход — ХРАМ</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#0b0e14;color:#e6edf3;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:100%;max-width:420px;padding:26px;background:#161b22;border:1px solid #30363d;border-radius:18px}h1{margin:0 0 8px;color:#f59e0b;letter-spacing:3px}p{color:#9ca3af;font-size:14px;line-height:1.5}
+label{display:block;margin:14px 0 6px;font-size:13px;color:#cbd5e1}input{width:100%;padding:13px;border-radius:9px;border:1px solid #3b4653;background:#0b0e14;color:#fff;font-size:16px}
+button{width:100%;padding:13px;margin-top:12px;border:0;border-radius:9px;background:#f59e0b;color:#17120a;font-weight:700;font-size:15px;cursor:pointer}button.secondary{background:#263241;color:#e6edf3}button:disabled{opacity:.55;cursor:wait}
+.tabs{display:flex;gap:8px;margin:18px 0}.tabs button{margin:0;background:#263241;color:#e6edf3}.tabs button.active{background:#f59e0b;color:#17120a}.hidden{display:none!important}
+#status{min-height:40px;margin-top:12px;font-size:13px;color:#cbd5e1;white-space:pre-wrap}.hint{font-size:12px;color:#9ca3af}.recovery{padding:12px;background:#302817;border:1px solid #80601e;border-radius:10px;overflow-wrap:anywhere}
+</style></head>
+<body><main>
+<h1>ХРАМ</h1><p>Бесплатный вход по логину и паролю. SMS и электронная почта не нужны.</p>
+<div class="tabs"><button id="login-tab" class="active" type="button">Войти</button><button id="register-tab" type="button">Регистрация</button></div>
+<section id="login-panel">
+<label for="login-name">Логин</label><input id="login-name" autocomplete="username" maxlength="24" placeholder="Ваш логин">
+<label for="login-password">Пароль</label><input id="login-password" type="password" autocomplete="current-password" maxlength="128" placeholder="Ваш пароль">
+<button id="login-button" type="button">Войти</button>
+<button id="show-recovery" class="secondary" type="button">Забыл пароль</button>
+</section>
+<section id="register-panel" class="hidden">
+<label for="register-name">Придумайте логин</label><input id="register-name" autocomplete="username" maxlength="24" placeholder="От 3 до 24 символов">
+<label for="register-password">Придумайте пароль</label><input id="register-password" type="password" autocomplete="new-password" maxlength="128" placeholder="Не менее 10 символов">
+<label for="register-password-confirm">Повторите пароль</label><input id="register-password-confirm" type="password" autocomplete="new-password" maxlength="128">
+<label for="register-phone">Номер телефона (необязательно)</label><input id="register-phone" type="tel" autocomplete="tel" placeholder="+79990000000">
+<label style="display:flex;gap:9px;align-items:flex-start"><input id="register-phone-search" type="checkbox" style="width:auto;margin-top:2px">Разрешить находить меня по этому номеру</label>
+<p class="hint">Без SMS мы не можем проверить, что номер принадлежит вам. Добавляйте только свой номер. Поиск будет доступен только если вы включите эту настройку.</p>
+<label for="owner-code">Код создателя (оставьте пустым, если вы обычный пользователь)</label><input id="owner-code" type="password" autocomplete="off">
+<button id="register-button" type="button">Создать аккаунт</button>
+</section>
+<section id="recovery-panel" class="hidden">
+<p>Для восстановления нужен резервный код, который показывался один раз при регистрации.</p>
+<label for="recover-name">Логин</label><input id="recover-name" autocomplete="username">
+<label for="recover-code">Резервный код</label><input id="recover-code" autocomplete="off">
+<label for="recover-password">Новый пароль</label><input id="recover-password" type="password" autocomplete="new-password" maxlength="128">
+<button id="recover-button" type="button">Восстановить доступ</button><button id="back-login" class="secondary" type="button">Назад ко входу</button>
+</section>
+<section id="test-panel" class="hidden">
+<p>Общий тестовый аккаунт для проверки ХРАМ на разных устройствах.</p>
+<label for="test-code">Код тестового аккаунта</label><input id="test-code" type="password" autocomplete="current-password">
+<button id="test-login" class="secondary" type="button">Войти в тестовый аккаунт</button>
+</section>
+<div id="status" role="status" aria-live="polite"></div><div id="recovery-result" class="recovery hidden"></div><button id="continue-button" class="secondary hidden" type="button">Я сохранил резервный код — продолжить</button>
+</main>
+<script>
+const $=id=>document.getElementById(id);const status=m=>$('status').textContent=m;
+async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Не удалось выполнить запрос.');return d;}
+function enter(data){localStorage.setItem('khram_token',data.token);localStorage.setItem('khram_uid',data.user.uid);localStorage.setItem('khram_username',data.user.username||'Путник');localStorage.setItem('khram_avatar',data.user.avatar||'');localStorage.setItem('khram_phone',data.user.phone||'');localStorage.setItem('khram_role',data.user.role||'user');localStorage.setItem('khram_phone_search_enabled',String(Boolean(data.user.phoneSearchEnabled)));location.replace('/');}
+function showPanel(name){['login','register','recovery'].forEach(x=>$(x+'-panel').classList.toggle('hidden',x!==name));$('login-tab').classList.toggle('active',name==='login');$('register-tab').classList.toggle('active',name==='register');$('status').textContent='';$('recovery-result').classList.add('hidden');}
+$('login-tab').onclick=()=>showPanel('login');$('register-tab').onclick=()=>showPanel('register');$('show-recovery').onclick=()=>showPanel('recovery');$('back-login').onclick=()=>showPanel('login');
+$('login-button').onclick=async()=>{const b=$('login-button');b.disabled=true;try{enter(await post('/api/auth/login',{username:$('login-name').value,password:$('login-password').value}));}catch(e){status(e.message);}finally{b.disabled=false;}};
+$('register-button').onclick=async()=>{const b=$('register-button');b.disabled=true;try{const password=$('register-password').value;if(password!==$('register-password-confirm').value)throw new Error('Пароли не совпадают.');const data=await post('/api/auth/register',{username:$('register-name').value,password,phone:$('register-phone').value,phoneSearchEnabled:$('register-phone-search').checked,ownerSetupCode:$('owner-code').value});$('recovery-result').textContent='Сохраните резервный код сейчас. Он больше не будет показан: '+data.recoveryCode;$('recovery-result').classList.remove('hidden');status('Аккаунт создан. Сохраните резервный код в надёжном месте.');enterAfterRecovery(data);}catch(e){status(e.message);}finally{b.disabled=false;}};
+function enterAfterRecovery(data){localStorage.setItem('khram_token',data.token);localStorage.setItem('khram_uid',data.user.uid);localStorage.setItem('khram_username',data.user.username||'Путник');localStorage.setItem('khram_avatar',data.user.avatar||'');localStorage.setItem('khram_phone',data.user.phone||'');localStorage.setItem('khram_role',data.user.role||'user');localStorage.setItem('khram_phone_search_enabled',String(Boolean(data.user.phoneSearchEnabled)));$('continue-button').classList.remove('hidden');$('continue-button').onclick=()=>location.replace('/');}
+$('recover-button').onclick=async()=>{const b=$('recover-button');b.disabled=true;try{const data=await post('/api/auth/recover',{username:$('recover-name').value,recoveryCode:$('recover-code').value,newPassword:$('recover-password').value});$('recovery-result').textContent='Пароль изменён. Сохраните новый резервный код: '+data.recoveryCode;$('recovery-result').classList.remove('hidden');status('Восстановление завершено.');enterAfterRecovery(data);}catch(e){status(e.message);}finally{b.disabled=false;}};
+$('test-login').onclick=async()=>{const b=$('test-login');b.disabled=true;try{enter(await post('/api/auth/test-login',{code:$('test-code').value}));}catch(e){status(e.message);}finally{b.disabled=false;}};
+fetch('/api/auth/config',{cache:'no-store'}).then(r=>r.json()).then(c=>{if(c.testLoginEnabled)$('test-panel').classList.remove('hidden');if(!c.passwordEnabled){status('Авторизация пока не настроена на сервере.');$('login-button').disabled=true;$('register-button').disabled=true;}}).catch(()=>status('Не удалось связаться с сервером.'));
+</script></body></html>
