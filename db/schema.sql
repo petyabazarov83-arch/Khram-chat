@@ -64,3 +64,101 @@ CREATE TABLE IF NOT EXISTS hidden_chats (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_uid, chat_id)
 );
+
+
+-- Personal rooms are private by default and only public when the owner opts in.
+CREATE TABLE IF NOT EXISTS user_rooms (
+  user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+  room_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'public')),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
+-- Per-account chat appearance; does not alter other participants' view.
+CREATE TABLE IF NOT EXISTS user_chat_preferences (
+  user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  chat_id TEXT NOT NULL,
+  preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_uid, chat_id)
+);
+
+
+-- Private per-account interface preferences, including voice message appearance.
+CREATE TABLE IF NOT EXISTS user_preferences (
+  user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+  preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
+-- Scheduled messages are delivered by the server when their release time arrives.
+CREATE TABLE IF NOT EXISTS time_capsules (
+  id TEXT PRIMARY KEY,
+  sender_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  target_uid TEXT NOT NULL,
+  is_group BOOLEAN NOT NULL DEFAULT false,
+  content TEXT NOT NULL,
+  open_at TIMESTAMPTZ NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'canceled')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS time_capsules_due
+  ON time_capsules (open_at) WHERE status = 'pending';
+
+
+-- Shared checklist / idea board items scoped to a direct or group chat.
+CREATE TABLE IF NOT EXISTS chat_board_items (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  is_group BOOLEAN NOT NULL DEFAULT false,
+  creator_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  creator_name TEXT NOT NULL,
+  emoji TEXT NOT NULL DEFAULT '📌',
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  done BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS chat_board_scope ON chat_board_items (chat_id, is_group, created_at);
+
+
+-- Shared timeline entries for group and direct chats.
+CREATE TABLE IF NOT EXISTS chat_chronicle (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  is_group BOOLEAN NOT NULL DEFAULT false,
+  creator_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  creator_name TEXT NOT NULL,
+  emoji TEXT NOT NULL DEFAULT '📖',
+  kind TEXT NOT NULL DEFAULT 'memory' CHECK (kind IN ('memory', 'event', 'milestone')),
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  event_date DATE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS chat_chronicle_scope
+  ON chat_chronicle (chat_id, is_group, event_date, created_at);
+
+
+-- One-question mini quiz sessions scoped to a chat.
+CREATE TABLE IF NOT EXISTS chat_games (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  is_group BOOLEAN NOT NULL DEFAULT false,
+  host_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  question TEXT NOT NULL,
+  options JSONB NOT NULL,
+  answer_index INTEGER NOT NULL CHECK (answer_index BETWEEN 0 AND 3),
+  scores JSONB NOT NULL DEFAULT '{}'::jsonb,
+  answers JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'finished')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS chat_games_scope ON chat_games (chat_id, is_group, created_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS chat_games_one_active
+  ON chat_games (chat_id, is_group) WHERE status = 'active';

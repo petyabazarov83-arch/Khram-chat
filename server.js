@@ -7,6 +7,13 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { createAuth } = require('./auth');
 const { createLocalStorage } = require('./storage');
+const { normalizeRoom } = require('./roomData');
+const { normalizeChatAtmosphere } = require('./chatAtmosphere');
+const { normalizeVoicePreferences } = require('./voicePreferences');
+const { normalizeCapsule } = require('./timeCapsule');
+const { normalizeBoardItem } = require('./boardItem');
+const { normalizeChronicleEntry } = require('./chronicleEntry');
+const { QUESTIONS: MINI_QUIZ_QUESTIONS, normalizeAnswer } = require('./miniGame');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -126,7 +133,555 @@ app.get('/readyz', async (req, res) => {
     return res.status(503).json({ ok: false, database: 'unavailable' });
   }
 });
+
 const chatStore = auth.pool ? createChatStore(auth.pool, fileStorage) : null;
+
+async function canAccessFeatureChat(actorUid, targetUid, isGroup) {
+  if (!actorUid || !targetUid || targetUid.length > 180) return false;
+  if (isGroup) {
+    const result = await auth.pool.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [targetUid, actorUid]);
+    return result.rowCount > 0;
+  }
+  if (actorUid === targetUid) return false;
+  const result = await auth.pool.query('SELECT 1 FROM users WHERE uid=$1', [targetUid]);
+  return result.rowCount > 0;
+}
+
+function notifyBoardUpdated(actorUid, targetUid, isGroup) {
+  if (isGroup) {
+    io.to(targetUid).emit('board-updated', { chatId: targetUid, isGroup: true });
+  } else {
+    io.to(actorUid).emit('board-updated', { chatId: targetUid, isGroup: false });
+    io.to(targetUid).emit('board-updated', { chatId: actorUid, isGroup: false });
+  }
+}
+
+
+// Personal room: authenticated owner controls the content and visibility.
+app.get('/api/room', auth.httpAuth, async (req, res) => {
+  try {
+    const result = await auth.pool.query(
+      'SELECT room_data, visibility FROM user_rooms WHERE user_uid=$1',
+      [req.authUser.uid]
+    );
+    const row = result.rows[0];
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      room: row ? { ...row.room_data, visibility: row.visibility } : normalizeRoom({})
+    });
+  } catch (error) {
+    console.error('Не удалось загрузить личную комнату:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить личную комнату.' });
+  }
+});
+
+app.put('/api/room', auth.httpAuth, async (req, res) => {
+  let room;
+  try {
+    room = normalizeRoom(req.body);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Некорректные данные комнаты.' });
+  }
+  try {
+    await auth.pool.query(
+      'INSERT INTO user_rooms (user_uid, room_data, visibility, updated_at) VALUES ($1,$2::jsonb,$3,NOW()) ' +
+      'ON CONFLICT (user_uid) DO UPDATE SET room_data=EXCLUDED.room_data, visibility=EXCLUDED.visibility, updated_at=NOW()',
+      [req.authUser.uid, JSON.stringify(room), room.visibility]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ room });
+  } catch (error) {
+    console.error('Не удалось сохранить личную комнату:', error.message);
+    res.status(500).json({ error: 'Не удалось сохранить личную комнату.' });
+  }
+});
+
+// Public room endpoint exposes only the owner's explicitly published room.
+
+
+
+
+
+
+app.get('/api/games/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid=String(req.params.targetUid||'');
+  const isGroup=String(req.query.isGroup||'')==='true';
+  try{
+    if(!(await canAccessFeatureChat(req.authUser.uid,targetUid,isGroup)))return res.status(403).json({error:'Нет доступа к мини-играм этого чата.'});
+    const chatId=isGroup?targetUid:[req.authUser.uid,targetUid].sort().join('_');
+    const result=await auth.pool.query('SELECT * FROM chat_games WHERE chat_id=$1 AND is_group=$2 ORDER BY created_at DESC LIMIT 1',[chatId,isGroup]);
+    if(!result.rowCount)return res.json({game:null});
+    const row=result.rows[0],answers=row.answers||{},scores=row.scores||{};
+    const ownerResult=isGroup?await auth.pool.query('SELECT owner_uid FROM chat_groups WHERE id=$1',[targetUid]):{rows:[]};
+    const canFinish=row.host_uid===req.authUser.uid||ownerResult.rows[0]?.owner_uid===req.authUser.uid;
+    const scoreUids=Object.keys(scores);
+    const usersResult=scoreUids.length?await auth.pool.query('SELECT uid,username FROM users WHERE uid=ANY($1::text[])',[scoreUids]):{rows:[]};
+    const names=new Map(usersResult.rows.map(user=>[user.uid,user.username]));
+    res.set('Cache-Control','no-store');
+    res.json({game:{
+      id:row.id,question:row.question,options:row.options,status:row.status,
+      hostUid:row.host_uid,canFinish,hostName:(await auth.pool.query('SELECT username FROM users WHERE uid=$1',[row.host_uid])).rows[0]?.username||'Участник',
+      scores:Object.entries(scores).map(([uid,score])=>({uid,name:names.get(uid)||'Участник',score})).sort((a,b)=>b.score-a.score),
+      answerCount:Object.keys(answers).length,myAnswer:Object.prototype.hasOwnProperty.call(answers,req.authUser.uid)?answers[req.authUser.uid]:null,
+      correctIndex:row.status==='finished'?row.answer_index:null,
+      createdAt:row.created_at
+    }});
+  }catch(error){console.error('Не удалось загрузить мини-игру:',error.message);res.status(500).json({error:'Не удалось загрузить мини-игру.'});}
+});
+
+app.post('/api/games/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid=String(req.params.targetUid||'');
+  const isGroup=String(req.query.isGroup||'')==='true';
+  try{
+    if(!(await canAccessFeatureChat(req.authUser.uid,targetUid,isGroup)))return res.status(403).json({error:'Нет доступа к мини-играм этого чата.'});
+    const chatId=isGroup?targetUid:[req.authUser.uid,targetUid].sort().join('_');
+    const active=await auth.pool.query("SELECT id FROM chat_games WHERE chat_id=$1 AND is_group=$2 AND status='active' LIMIT 1",[chatId,isGroup]);
+    if(active.rowCount)return res.status(409).json({error:'В этом чате уже идёт мини-игра.'});
+    const question=MINI_QUIZ_QUESTIONS[crypto.randomInt(MINI_QUIZ_QUESTIONS.length)];
+    const id=crypto.randomUUID();
+    await auth.pool.query(
+      "INSERT INTO chat_games (id,chat_id,is_group,host_uid,question,options,answer_index,status) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,'active')",
+      [id,chatId,isGroup,req.authUser.uid,question.question,JSON.stringify(question.options),question.answer]
+    );
+    if(isGroup)io.to(targetUid).emit('game-updated',{chatId:targetUid,isGroup:true});
+    else {io.to(req.authUser.uid).emit('game-updated',{chatId:targetUid,isGroup:false});io.to(targetUid).emit('game-updated',{chatId:req.authUser.uid,isGroup:false});}
+    res.status(201).json({game:{id,question:question.question,options:question.options,status:'active',hostUid:req.authUser.uid,hostName:req.authUser.username,scores:[],answerCount:0,myAnswer:null,correctIndex:null}});
+  }catch(error){
+    if(error.code==='23505')return res.status(409).json({error:'В этом чате уже идёт мини-игра.'});
+    console.error('Не удалось запустить мини-игру:',error.message);res.status(500).json({error:'Не удалось запустить мини-игру.'});
+  }
+});
+
+app.post('/api/games/:targetUid/:gameId/answer', auth.httpAuth, async (req, res) => {
+  const targetUid=String(req.params.targetUid||''),gameId=String(req.params.gameId||'');
+  const isGroup=String(req.query.isGroup||'')==='true';
+  let answerIndex;
+  try{answerIndex=normalizeAnswer(req.body,4);}catch(error){return res.status(400).json({error:error.message});}
+  if(!(await canAccessFeatureChat(req.authUser.uid,targetUid,isGroup)))return res.status(403).json({error:'Нет доступа к этой игре.'});
+  const chatId=isGroup?targetUid:[req.authUser.uid,targetUid].sort().join('_');
+  const client=await auth.pool.connect();
+  let correct=false,finished=false;
+  try{
+    await client.query('BEGIN');
+    const result=await client.query("SELECT * FROM chat_games WHERE id=$1 AND chat_id=$2 AND is_group=$3 AND status='active' FOR UPDATE",[gameId,chatId,isGroup]);
+    if(!result.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Активная игра не найдена.'});}
+    const game=result.rows[0],answers=game.answers||{},scores=game.scores||{};
+    if(Object.prototype.hasOwnProperty.call(answers,req.authUser.uid)){await client.query('ROLLBACK');return res.status(409).json({error:'Ты уже ответил на этот вопрос.'});}
+    answers[req.authUser.uid]=answerIndex;
+    correct=answerIndex===game.answer_index;
+    if(correct)scores[req.authUser.uid]=(Number(scores[req.authUser.uid])||0)+1;
+    let participantCount=2;
+    if(isGroup){const count=await client.query('SELECT COUNT(*)::int AS count FROM group_members WHERE group_id=$1',[targetUid]);participantCount=count.rows[0]?.count||1;}
+    finished=Object.keys(answers).length>=participantCount;
+    await client.query('UPDATE chat_games SET answers=$1::jsonb,scores=$2::jsonb,status=$3,updated_at=NOW() WHERE id=$4',[JSON.stringify(answers),JSON.stringify(scores),finished?'finished':'active',gameId]);
+    await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});console.error('Не удалось принять ответ в мини-игре:',error.message);return res.status(500).json({error:'Не удалось сохранить ответ.'});}
+  finally{client.release();}
+  if(isGroup)io.to(targetUid).emit('game-updated',{chatId:targetUid,isGroup:true});
+  else {io.to(req.authUser.uid).emit('game-updated',{chatId:targetUid,isGroup:false});io.to(targetUid).emit('game-updated',{chatId:req.authUser.uid,isGroup:false});}
+  res.json({correct,finished});
+});
+
+app.post('/api/games/:targetUid/:gameId/finish', auth.httpAuth, async (req, res) => {
+  const targetUid=String(req.params.targetUid||''),gameId=String(req.params.gameId||'');
+  const isGroup=String(req.query.isGroup||'')==='true';
+  if(!(await canAccessFeatureChat(req.authUser.uid,targetUid,isGroup)))return res.status(403).json({error:'Нет доступа к этой игре.'});
+  const chatId=isGroup?targetUid:[req.authUser.uid,targetUid].sort().join('_');
+  try{
+    const result=await auth.pool.query(
+      "UPDATE chat_games SET status='finished',updated_at=NOW() WHERE id=$1 AND chat_id=$2 AND is_group=$3 AND status='active' AND (host_uid=$4 OR EXISTS (SELECT 1 FROM chat_groups g WHERE g.id=$2 AND g.owner_uid=$4)) RETURNING id",
+      [gameId,chatId,isGroup,req.authUser.uid]
+    );
+    if(!result.rowCount)return res.status(403).json({error:'Завершить игру может создатель или владелец группы.'});
+    if(isGroup)io.to(targetUid).emit('game-updated',{chatId:targetUid,isGroup:true});
+    else {io.to(req.authUser.uid).emit('game-updated',{chatId:targetUid,isGroup:false});io.to(targetUid).emit('game-updated',{chatId:req.authUser.uid,isGroup:false});}
+    res.json({finished:true});
+  }catch(error){console.error('Не удалось завершить мини-игру:',error.message);res.status(500).json({error:'Не удалось завершить игру.'});}
+});
+
+app.get('/api/chronicle/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) return res.status(403).json({ error: 'Нет доступа к летописи этого чата.' });
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'SELECT id,emoji,kind,title,detail,event_date AS "eventDate",creator_uid AS "creatorUid",creator_name AS "creatorName",created_at AS "createdAt" FROM chat_chronicle WHERE chat_id=$1 AND is_group=$2 ORDER BY event_date ASC,created_at ASC LIMIT 200',
+      [chatId, isGroup]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ entries: result.rows });
+  } catch (error) {
+    console.error('Не удалось загрузить летопись:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить летопись.' });
+  }
+});
+
+app.post('/api/chronicle/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  let entry;
+  try { entry = normalizeChronicleEntry(req.body); }
+  catch (error) { return res.status(400).json({ error: error.message || 'Некорректная запись летописи.' }); }
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) return res.status(403).json({ error: 'Нет доступа к летописи этого чата.' });
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const count = await auth.pool.query('SELECT COUNT(*)::int AS count FROM chat_chronicle WHERE chat_id=$1 AND is_group=$2', [chatId, isGroup]);
+    if (count.rows[0].count >= 200) return res.status(429).json({ error: 'В летописи может быть не более 200 записей.' });
+    const id = crypto.randomUUID();
+    const result = await auth.pool.query(
+      'INSERT INTO chat_chronicle (id,chat_id,is_group,creator_uid,creator_name,emoji,kind,title,detail,event_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,emoji,kind,title,detail,event_date AS "eventDate",creator_uid AS "creatorUid",creator_name AS "creatorName",created_at AS "createdAt"',
+      [id,chatId,isGroup,req.authUser.uid,req.authUser.username,entry.emoji,entry.kind,entry.title,entry.detail,entry.eventDate]
+    );
+    if (isGroup) io.to(targetUid).emit('chronicle-updated',{chatId:targetUid,isGroup:true});
+    else {
+      io.to(req.authUser.uid).emit('chronicle-updated',{chatId:targetUid,isGroup:false});
+      io.to(targetUid).emit('chronicle-updated',{chatId:req.authUser.uid,isGroup:false});
+    }
+    res.status(201).json({ entry: result.rows[0] });
+  } catch (error) {
+    console.error('Не удалось добавить запись в летопись:', error.message);
+    res.status(500).json({ error: 'Не удалось добавить запись.' });
+  }
+});
+
+app.delete('/api/chronicle/:targetUid/:entryId', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const entryId = String(req.params.entryId || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) return res.status(403).json({ error: 'Нет доступа к летописи этого чата.' });
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'DELETE FROM chat_chronicle c WHERE c.id=$1 AND c.chat_id=$2 AND c.is_group=$3 AND (c.creator_uid=$4 OR EXISTS (SELECT 1 FROM chat_groups g WHERE g.id=c.chat_id AND g.owner_uid=$4)) RETURNING c.id',
+      [entryId,chatId,isGroup,req.authUser.uid]
+    );
+    if (!result.rowCount) return res.status(403).json({ error: 'Удалить запись может её автор или владелец группы.' });
+    if (isGroup) io.to(targetUid).emit('chronicle-updated',{chatId:targetUid,isGroup:true});
+    else {
+      io.to(req.authUser.uid).emit('chronicle-updated',{chatId:targetUid,isGroup:false});
+      io.to(targetUid).emit('chronicle-updated',{chatId:req.authUser.uid,isGroup:false});
+    }
+    res.json({ deleted: true });
+  } catch (error) {
+    console.error('Не удалось удалить запись летописи:', error.message);
+    res.status(500).json({ error: 'Не удалось удалить запись.' });
+  }
+});
+
+app.get('/api/boards/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) {
+      return res.status(403).json({ error: 'Нет доступа к общей доске этого чата.' });
+    }
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'SELECT id,emoji,title,detail,done,creator_uid AS "creatorUid",creator_name AS "creatorName",created_at AS "createdAt" FROM chat_board_items WHERE chat_id=$1 AND is_group=$2 ORDER BY created_at ASC LIMIT 50',
+      [chatId, isGroup]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ items: result.rows });
+  } catch (error) {
+    console.error('Не удалось загрузить общую доску:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить общую доску.' });
+  }
+});
+
+app.post('/api/boards/:targetUid', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  let item;
+  try { item = normalizeBoardItem(req.body); }
+  catch (error) { return res.status(400).json({ error: error.message || 'Некорректная карточка.' }); }
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) {
+      return res.status(403).json({ error: 'Нет доступа к общей доске этого чата.' });
+    }
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const count = await auth.pool.query('SELECT COUNT(*)::int AS count FROM chat_board_items WHERE chat_id=$1 AND is_group=$2', [chatId, isGroup]);
+    if (count.rows[0].count >= 50) return res.status(429).json({ error: 'На одной доске может быть не более 50 карточек.' });
+    const id = crypto.randomUUID();
+    const result = await auth.pool.query(
+      'INSERT INTO chat_board_items (id,chat_id,is_group,creator_uid,creator_name,emoji,title,detail) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,emoji,title,detail,done,creator_uid AS "creatorUid",creator_name AS "creatorName",created_at AS "createdAt"',
+      [id, chatId, isGroup, req.authUser.uid, req.authUser.username, item.emoji, item.title, item.detail]
+    );
+    notifyBoardUpdated(req.authUser.uid, targetUid, isGroup);
+    res.status(201).json({ item: result.rows[0] });
+  } catch (error) {
+    console.error('Не удалось добавить карточку на доску:', error.message);
+    res.status(500).json({ error: 'Не удалось добавить карточку.' });
+  }
+});
+
+app.patch('/api/boards/:targetUid/:itemId', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const itemId = String(req.params.itemId || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  if (typeof req.body?.done !== 'boolean') return res.status(400).json({ error: 'Некорректное состояние карточки.' });
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) {
+      return res.status(403).json({ error: 'Нет доступа к общей доске этого чата.' });
+    }
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'UPDATE chat_board_items SET done=$1,updated_at=NOW() WHERE id=$2 AND chat_id=$3 AND is_group=$4 RETURNING id',
+      [req.body.done, itemId, chatId, isGroup]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Карточка не найдена.' });
+    notifyBoardUpdated(req.authUser.uid, targetUid, isGroup);
+    res.json({ updated: true });
+  } catch (error) {
+    console.error('Не удалось обновить карточку доски:', error.message);
+    res.status(500).json({ error: 'Не удалось обновить карточку.' });
+  }
+});
+
+app.delete('/api/boards/:targetUid/:itemId', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.targetUid || '');
+  const itemId = String(req.params.itemId || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) {
+      return res.status(403).json({ error: 'Нет доступа к общей доске этого чата.' });
+    }
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
+    const result = await auth.pool.query(
+      'DELETE FROM chat_board_items b WHERE b.id=$1 AND b.chat_id=$2 AND b.is_group=$3 AND (b.creator_uid=$4 OR EXISTS (SELECT 1 FROM chat_groups g WHERE g.id=b.chat_id AND g.owner_uid=$4)) RETURNING b.id',
+      [itemId, chatId, isGroup, req.authUser.uid]
+    );
+    if (!result.rowCount) return res.status(403).json({ error: 'Удалить карточку может её автор или владелец группы.' });
+    notifyBoardUpdated(req.authUser.uid, targetUid, isGroup);
+    res.json({ deleted: true });
+  } catch (error) {
+    console.error('Не удалось удалить карточку доски:', error.message);
+    res.status(500).json({ error: 'Не удалось удалить карточку.' });
+  }
+});
+
+app.get('/api/capsules', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.query.targetUid || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  if (!targetUid || targetUid.length > 180) return res.status(400).json({ error: 'Не выбран чат.' });
+  try {
+    const result = await auth.pool.query(
+      "SELECT id,target_uid,is_group,content,open_at,status,created_at FROM time_capsules WHERE sender_uid=$1 AND target_uid=$2 AND is_group=$3 AND status='pending' ORDER BY open_at ASC LIMIT 20",
+      [req.authUser.uid, targetUid, isGroup]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ capsules: result.rows });
+  } catch (error) {
+    console.error('Не удалось загрузить послания:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить послания.' });
+  }
+});
+
+app.post('/api/capsules', auth.httpAuth, async (req, res) => {
+  let capsule;
+  try {
+    capsule = normalizeCapsule(req.body);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Некорректное послание.' });
+  }
+  try {
+    if (capsule.isGroup) {
+      const member = await auth.pool.query(
+        'SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2',
+        [capsule.targetUid, req.authUser.uid]
+      );
+      if (!member.rowCount) return res.status(403).json({ error: 'Ты не состоишь в этой группе.' });
+    } else {
+      if (capsule.targetUid === req.authUser.uid) return res.status(400).json({ error: 'Выбери чат с другим пользователем.' });
+      const recipient = await auth.pool.query('SELECT 1 FROM users WHERE uid=$1', [capsule.targetUid]);
+      if (!recipient.rowCount) return res.status(404).json({ error: 'Получатель не найден.' });
+    }
+    const count = await auth.pool.query(
+      "SELECT COUNT(*)::int AS count FROM time_capsules WHERE sender_uid=$1 AND status='pending'",
+      [req.authUser.uid]
+    );
+    if (count.rows[0].count >= 20) return res.status(429).json({ error: 'Можно иметь не более 20 ожидающих посланий.' });
+    const id = crypto.randomUUID();
+    await auth.pool.query(
+      "INSERT INTO time_capsules (id,sender_uid,target_uid,is_group,content,open_at,status) VALUES ($1,$2,$3,$4,$5,$6,'pending')",
+      [id, req.authUser.uid, capsule.targetUid, capsule.isGroup, capsule.content, capsule.openAt]
+    );
+    res.status(201).json({ capsule: { id, targetUid: capsule.targetUid, isGroup: capsule.isGroup, content: capsule.content, openAt: capsule.openAt, status: 'pending' } });
+  } catch (error) {
+    console.error('Не удалось создать послание:', error.message);
+    res.status(500).json({ error: 'Не удалось запланировать послание.' });
+  }
+});
+
+app.delete('/api/capsules/:id', auth.httpAuth, async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return res.status(400).json({ error: 'Некорректное послание.' });
+  try {
+    const result = await auth.pool.query(
+      "UPDATE time_capsules SET status='canceled' WHERE id=$1 AND sender_uid=$2 AND status='pending' RETURNING id",
+      [id, req.authUser.uid]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Послание уже открыто, отменено или не найдено.' });
+    res.json({ canceled: true });
+  } catch (error) {
+    console.error('Не удалось отменить послание:', error.message);
+    res.status(500).json({ error: 'Не удалось отменить послание.' });
+  }
+});
+
+app.get('/api/preferences', auth.httpAuth, async (req, res) => {
+  try {
+    const result = await auth.pool.query('SELECT preferences FROM user_preferences WHERE user_uid=$1', [req.authUser.uid]);
+    res.set('Cache-Control', 'no-store');
+    res.json({ preferences: result.rows[0]?.preferences || { voiceStyle: 'wave' } });
+  } catch (error) {
+    console.error('Не удалось загрузить настройки пользователя:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить настройки.' });
+  }
+});
+
+app.put('/api/preferences', auth.httpAuth, async (req, res) => {
+  let preferences;
+  try {
+    preferences = normalizeVoicePreferences(req.body);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Некорректные настройки.' });
+  }
+  try {
+    await auth.pool.query(
+      'INSERT INTO user_preferences (user_uid,preferences,updated_at) VALUES ($1,$2::jsonb,NOW()) ' +
+      'ON CONFLICT (user_uid) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=NOW()',
+      [req.authUser.uid, JSON.stringify(preferences)]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ preferences });
+  } catch (error) {
+    console.error('Не удалось сохранить настройки пользователя:', error.message);
+    res.status(500).json({ error: 'Не удалось сохранить настройки.' });
+  }
+});
+
+app.get('/api/chat-preferences/:chatId', auth.httpAuth, async (req, res) => {
+  const chatId = String(req.params.chatId || '');
+  if (!chatId || chatId.length > 120) return res.status(400).json({ error: 'Некорректный идентификатор чата.' });
+  try {
+    const result = await auth.pool.query(
+      'SELECT preferences FROM user_chat_preferences WHERE user_uid=$1 AND chat_id=$2',
+      [req.authUser.uid, chatId]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ preferences: result.rows[0]?.preferences || { atmosphere: 'classic' } });
+  } catch (error) {
+    console.error('Не удалось загрузить атмосферу чата:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить оформление чата.' });
+  }
+});
+
+app.put('/api/chat-preferences/:chatId', auth.httpAuth, async (req, res) => {
+  const chatId = String(req.params.chatId || '');
+  if (!chatId || chatId.length > 120) return res.status(400).json({ error: 'Некорректный идентификатор чата.' });
+  let preferences;
+  try {
+    preferences = normalizeChatAtmosphere(req.body);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Некорректные настройки оформления.' });
+  }
+  try {
+    await auth.pool.query(
+      'INSERT INTO user_chat_preferences (user_uid,chat_id,preferences,updated_at) VALUES ($1,$2,$3::jsonb,NOW()) ' +
+      'ON CONFLICT (user_uid,chat_id) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=NOW()',
+      [req.authUser.uid, chatId, JSON.stringify(preferences)]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ preferences });
+  } catch (error) {
+    console.error('Не удалось сохранить атмосферу чата:', error.message);
+    res.status(500).json({ error: 'Не удалось сохранить оформление чата.' });
+  }
+});
+
+app.get('/api/rooms/:uid', async (req, res) => {
+  const uid = String(req.params.uid || '');
+  if (!uid || uid.length > 100) return res.status(400).json({ error: 'Некорректный идентификатор.' });
+  try {
+    const result = await auth.pool.query(
+      "SELECT u.username, u.avatar, r.room_data, r.visibility FROM user_rooms r JOIN users u ON u.uid=r.user_uid WHERE r.user_uid=$1 AND r.visibility='public'",
+      [uid]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Эта комната не опубликована или не существует.' });
+    const row = result.rows[0];
+    res.set('Cache-Control', 'no-store');
+    res.json({ user: { username: row.username, avatar: row.avatar || '' }, room: { ...row.room_data, visibility: row.visibility } });
+  } catch (error) {
+    console.error('Не удалось открыть публичную комнату:', error.message);
+    res.status(500).json({ error: 'Не удалось открыть комнату.' });
+  }
+});
+
+
+async function deliverDueCapsules() {
+  if (!auth.pool) return;
+  const client = await auth.pool.connect();
+  const delivered = [];
+  try {
+    await client.query('BEGIN');
+    const due = await client.query(
+      "SELECT id,sender_uid,target_uid,is_group,content FROM time_capsules WHERE status='pending' AND open_at<=NOW() ORDER BY open_at LIMIT 25 FOR UPDATE SKIP LOCKED"
+    );
+    for (const capsule of due.rows) {
+      const senderResult = await client.query('SELECT username FROM users WHERE uid=$1', [capsule.sender_uid]);
+      if (!senderResult.rowCount) {
+        await client.query("UPDATE time_capsules SET status='canceled' WHERE id=$1", [capsule.id]);
+        continue;
+      }
+      if (capsule.is_group) {
+        const member = await client.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [capsule.target_uid, capsule.sender_uid]);
+        if (!member.rowCount) {
+          await client.query("UPDATE time_capsules SET status='canceled' WHERE id=$1", [capsule.id]);
+          continue;
+        }
+      } else {
+        const recipient = await client.query('SELECT 1 FROM users WHERE uid=$1', [capsule.target_uid]);
+        if (!recipient.rowCount) {
+          await client.query("UPDATE time_capsules SET status='canceled' WHERE id=$1", [capsule.id]);
+          continue;
+        }
+      }
+      const message = {
+        id: 'capsule-' + capsule.id,
+        senderUid: capsule.sender_uid,
+        senderName: senderResult.rows[0].username,
+        targetUid: capsule.target_uid,
+        isGroup: capsule.is_group,
+        type: 'text',
+        content: '🕰 Послание во времени\n\n' + capsule.content,
+        capsule: true,
+        timestamp: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+      };
+      const chatId = capsule.is_group ? capsule.target_uid : [capsule.sender_uid, capsule.target_uid].sort().join('_');
+      await client.query(
+        'INSERT INTO messages (id,chat_id,sender_uid,target_uid,is_group,payload) VALUES ($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT (id) DO NOTHING',
+        [message.id, chatId, capsule.sender_uid, capsule.target_uid, capsule.is_group, JSON.stringify(message)]
+      );
+      await client.query("UPDATE time_capsules SET status='delivered' WHERE id=$1", [capsule.id]);
+      delivered.push({ message, chatId });
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+  for (const item of delivered) {
+    if (item.message.isGroup) {
+      io.to(item.message.targetUid).emit('chat message', item.message);
+    } else {
+      io.to(item.message.targetUid).emit('chat message', item.message);
+      io.to(item.message.senderUid).emit('chat message', item.message);
+    }
+  }
+}
 
 const BOT_UID = 'bot-assistant';
 
@@ -431,6 +986,11 @@ async function generateBotResponse(userText, history = []) {
 const PORT = process.env.PORT || 3000;
 auth.initialize().then(() => {
   server.listen(PORT, () => console.log(`Сервер ХРАМ запущен на порту ${PORT}`));
+  const capsuleTimer = setInterval(() => {
+    deliverDueCapsules().catch(error => console.error('Не удалось доставить послания во времени:', error.message));
+  }, 30000);
+  capsuleTimer.unref();
+  deliverDueCapsules().catch(error => console.error('Не удалось доставить послания во времени:', error.message));
 }).catch(error => {
   console.error('Не удалось инициализировать базу аккаунтов:', error.message);
   process.exit(1);

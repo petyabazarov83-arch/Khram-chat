@@ -60,6 +60,18 @@ function createAuth({ app, io }) {
       "CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_uid TEXT NOT NULL REFERENCES users(uid), target_uid TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, payload JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), edited_at TIMESTAMPTZ);" +
       "CREATE INDEX IF NOT EXISTS messages_chat_created ON messages (chat_id,created_at);" +
       "CREATE TABLE IF NOT EXISTS hidden_chats (user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, chat_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_uid,chat_id));"
+      + "CREATE TABLE IF NOT EXISTS user_rooms (user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE, room_data JSONB NOT NULL DEFAULT '{}'::jsonb, visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','public')), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE TABLE IF NOT EXISTS user_chat_preferences (user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, chat_id TEXT NOT NULL, preferences JSONB NOT NULL DEFAULT '{}'::jsonb, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_uid,chat_id));"
+      + "CREATE TABLE IF NOT EXISTS user_preferences (user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE, preferences JSONB NOT NULL DEFAULT '{}'::jsonb, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE TABLE IF NOT EXISTS time_capsules (id TEXT PRIMARY KEY, sender_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, target_uid TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, content TEXT NOT NULL, open_at TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','canceled')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE TABLE IF NOT EXISTS chat_board_items (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, creator_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, creator_name TEXT NOT NULL, emoji TEXT NOT NULL DEFAULT '📌', title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', done BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE INDEX IF NOT EXISTS chat_board_scope ON chat_board_items (chat_id,is_group,created_at);"
+      + "CREATE TABLE IF NOT EXISTS chat_chronicle (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, creator_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, creator_name TEXT NOT NULL, emoji TEXT NOT NULL DEFAULT '📖', kind TEXT NOT NULL DEFAULT 'memory' CHECK (kind IN ('memory','event','milestone')), title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', event_date DATE NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE INDEX IF NOT EXISTS chat_chronicle_scope ON chat_chronicle (chat_id,is_group,event_date,created_at);"
+      + "CREATE TABLE IF NOT EXISTS chat_games (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, host_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, question TEXT NOT NULL, options JSONB NOT NULL, answer_index INTEGER NOT NULL CHECK (answer_index BETWEEN 0 AND 3), scores JSONB NOT NULL DEFAULT '{}'::jsonb, answers JSONB NOT NULL DEFAULT '{}'::jsonb, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','finished')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE INDEX IF NOT EXISTS chat_games_scope ON chat_games (chat_id,is_group,created_at DESC);"
+      + "CREATE UNIQUE INDEX IF NOT EXISTS chat_games_one_active ON chat_games (chat_id,is_group) WHERE status='active';"
+      + "CREATE INDEX IF NOT EXISTS time_capsules_due ON time_capsules (open_at) WHERE status='pending';"
     );
   }
   function signToken(user) {
@@ -182,7 +194,8 @@ function createAuth({ app, io }) {
     if (!passwordAuthEnabled) return res.status(503).json({ error: 'Вход пока не настроен на сервере.' });
     const usernameNorm = normalizeUsername(req.body && req.body.username);
     const password = String(req.body && req.body.password || '');
-    if (!usernameNorm || !password || !allowRequest('login:' + req.ip, 20, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
+    if (!usernameNorm || !password || password.length > 128) return res.status(400).json({ error: 'Введите логин и пароль. Пароль не должен превышать 128 символов.' });
+    if (!allowRequest('login:' + req.ip, 20, 600000)) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
     try {
       const result = await pool.query('SELECT * FROM users WHERE username_norm=$1 LIMIT 1', [usernameNorm]);
       const row = result.rows[0];
@@ -225,6 +238,7 @@ function createAuth({ app, io }) {
 
   app.post('/api/auth/test-login', async (req, res) => {
     if (!testLoginEnabled) return res.status(404).json({ error: 'Тестовый вход не включён.' });
+    if (!allowRequest('test-login:' + req.ip, 10, 600000)) return res.status(429).json({ error: 'Слишком много попыток тестового входа. Попробуйте позже.' });
     if (!safeEqual(req.body && req.body.code, testAccountCode)) return res.status(401).json({ error: 'Неверный код тестового аккаунта.' });
     try {
       let result = await pool.query("SELECT * FROM users WHERE uid='khram-test-account' LIMIT 1");
