@@ -159,3 +159,6 @@ CREATE TABLE IF NOT EXISTS chat_games (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS chat_games_scope ON chat_games (chat_id, is_group, created_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS chat_games_one_active
+  ON chat_games (chat_id, is_group) WHERE status = 'active';
