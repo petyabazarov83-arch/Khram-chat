@@ -1068,6 +1068,69 @@
     }
     .video-card.khram-expanded-video .khram-video-close { display: block; }
     body.khram-video-expanded { overflow: hidden !important; }
+
+    /* Platform-specific contact search layouts. Hidden means truly hidden until opened. */
+    #contact-search-modal:not(.active) {
+      display: none !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+    #contact-search-modal.active {
+      display: flex !important;
+      visibility: visible !important;
+      pointer-events: auto !important;
+    }
+    html.khram-android #contact-search-modal {
+      align-items: center !important;
+      justify-content: center !important;
+      padding: 16px !important;
+      background: rgba(0, 0, 0, .72) !important;
+    }
+    html.khram-android #contact-search-modal .search-card {
+      width: 100% !important;
+      max-width: 360px !important;
+      max-height: calc(100dvh - 32px) !important;
+      padding: 18px !important;
+      border-radius: 16px !important;
+      gap: 12px !important;
+    }
+    html.khram-android #contact-search-modal .search-actions {
+      position: static !important;
+      display: flex !important;
+      gap: 10px !important;
+      padding-top: 4px !important;
+    }
+    html.khram-android #contact-search-modal .search-actions button {
+      flex: 1 1 0 !important;
+      min-width: 0 !important;
+      min-height: 46px !important;
+    }
+    html.khram-android #contact-search-input {
+      min-height: 48px !important;
+      font-size: 16px !important;
+    }
+    html.khram-ios #contact-search-modal {
+      align-items: flex-end !important;
+      justify-content: center !important;
+      padding: 12px 12px max(12px, env(safe-area-inset-bottom)) !important;
+      background: rgba(0, 0, 0, .68) !important;
+    }
+    html.khram-ios #contact-search-modal .search-card {
+      width: 100% !important;
+      max-width: 460px !important;
+      max-height: calc(100dvh - 24px - env(safe-area-inset-top)) !important;
+      padding: 18px !important;
+      padding-bottom: max(18px, env(safe-area-inset-bottom)) !important;
+      border-radius: 20px 20px 14px 14px !important;
+    }
+    html.khram-ios #contact-search-modal .search-actions button {
+      min-height: 48px !important;
+    }
+    html.khram-mobile #contact-search-modal .search-card {
+      overflow-y: auto !important;
+      -webkit-overflow-scrolling: touch;
+    }
+
   </style>
 </head>
 <body>
@@ -1318,6 +1381,16 @@
 
   <script src="/socket.io/socket.io.js"></script>
   <script>
+    // Определяем мобильную платформу один раз и выбираем её собственную раскладку.
+    (() => {
+      const ua = navigator.userAgent || '';
+      const isAndroid = /Android/i.test(ua);
+      const isIOS = /iPhone|iPad|iPod/i.test(ua) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      document.documentElement.classList.toggle('khram-android', isAndroid);
+      document.documentElement.classList.toggle('khram-ios', !isAndroid && isIOS);
+      document.documentElement.classList.toggle('khram-mobile', isAndroid || isIOS);
+    })();
     const socket = io({ auth: { token: localStorage.getItem('khram_token') || '' } });
     window.khramSocket = socket;
     socket.on('connect_error', (error) => {
