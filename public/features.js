@@ -817,9 +817,13 @@
     const close=make('button','khram-room-close','✕');close.type='button';close.setAttribute('aria-label','Закрыть');top.append(close);
     dialog.append(top,make('p','khram-room-muted','Перевод выполняется внешним сервисом MyMemory. Выбранный текст будет передан этому сервису. Не отправляй на перевод пароли, личные данные или конфиденциальные сообщения.'));
     const source=make('select','input-field');const target=make('select','input-field');
+    const autoSource=make('option','','Автоопределение языка');autoSource.value='autodetect';source.append(autoSource);
     languages.forEach(([value,label])=>{const a=make('option','',label);a.value=value;source.append(a);const b=make('option','',label);b.value=value;target.append(b);});
-    source.value='ru';target.value=localStorage.getItem('khram_translate_target')||'en';
-    const selectors=make('div','khram-translate-selectors');selectors.append(source,target);
+    source.value='autodetect';target.value=localStorage.getItem('khram_translate_target')||'en';
+    const selectors=make('div','khram-translate-selectors');
+    const sourceWrap=make('label','','Язык исходного сообщения');sourceWrap.append(source);
+    const targetWrap=make('label','','Перевести на');targetWrap.append(target);
+    selectors.append(sourceWrap,targetWrap);
     const consentLabel=make('label','khram-translate-consent');
     const consent=make('input','');consent.type='checkbox';
     consentLabel.append(consent,make('span','','Я согласен отправить этот текст внешнему сервису для перевода.'));
@@ -834,7 +838,7 @@
     run.addEventListener('click',async()=>{
       if(!consent.checked||!selectedText)return;
       if(selectedText.length>500){status.textContent='Для перевода выдели более короткое сообщение (до 500 символов).';return;}
-      if(source.value===target.value){status.textContent='Выбери другой язык перевода.';return;}
+      if(source.value!=='autodetect'&&source.value===target.value){status.textContent='Выбери другой язык перевода.';return;}
       run.disabled=true;status.textContent='Переводим…';output.textContent='';
       try{
         const params=new URLSearchParams({q:selectedText,langpair:source.value+'|'+target.value});
@@ -844,7 +848,7 @@
         const translated=data&&data.responseData&&data.responseData.translatedText;
         if(!translated||Number(data.responseStatus)!==200)throw new Error(data.responseDetails||'Не удалось перевести это сообщение.');
         output.textContent=translated;
-        status.textContent='Перевод предоставлен MyMemory.';
+        status.textContent=source.value==='autodetect'?'Язык сообщения определён автоматически. Перевод предоставлен MyMemory.':'Перевод предоставлен MyMemory.';
         localStorage.setItem('khram_translate_target',target.value);
       }catch(error){status.textContent=error.message||'Ошибка перевода.';}
       finally{run.disabled=!consent.checked;}
