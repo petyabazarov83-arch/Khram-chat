@@ -2659,7 +2659,10 @@
     });
 
     socket.on('group-call-invitation', data => {
-      if (!data?.groupId || data.groupId !== currentChatUid || !isCurrentGroup || activeGroupCallId) return;
+      if (!data?.groupId || activeGroupCallId) return;
+      if (currentChatUid !== data.groupId || !isCurrentGroup) {
+        if (typeof window.khramOpenChat === 'function') window.khramOpenChat(data.groupId);
+      }
       incomingGroupCallId = data.groupId;
       document.getElementById('call-username').textContent = 'Групповой звонок: ' + (data.fromName || 'участник');
       acceptCallBtn.style.display = 'flex';
