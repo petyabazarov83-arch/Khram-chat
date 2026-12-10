@@ -38,7 +38,7 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
-      - khram_uploads_data:/app/public/uploads
+      - khram_uploads_data:/app/data/uploads
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 15s
