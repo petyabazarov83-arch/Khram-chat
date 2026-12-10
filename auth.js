@@ -148,7 +148,18 @@ function createAuth({ app, io }) {
 
   app.get('/api/auth/config', (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ enabled: passwordAuthEnabled, passwordEnabled: passwordAuthEnabled, testLoginEnabled });
+    res.json({
+      enabled: passwordAuthEnabled,
+      passwordEnabled: passwordAuthEnabled,
+      testLoginEnabled,
+      diagnostics: {
+        databaseUrlPresent: Boolean(process.env.DATABASE_URL),
+        databasePoolCreated: Boolean(pool),
+        jwtSecretPresent: typeof jwtSecret === 'string' && jwtSecret.length > 0,
+        jwtSecretBytes: typeof jwtSecret === 'string' ? Buffer.byteLength(jwtSecret) : 0,
+        jwtReady
+      }
+    });
   });
 
   app.post('/api/auth/register', async (req, res) => {
