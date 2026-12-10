@@ -956,6 +956,18 @@
       .call-btn { border-radius: 11px; }
       .call-btn:hover { filter: brightness(1.06); }
 
+      /* Поиск контактов: адаптация для Safari на iPhone/iPad. */
+      #contact-search-modal{position:fixed;inset:0;z-index:1200;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(0,0,0,.68)}
+      #contact-search-modal.active{display:flex}
+      #contact-search-modal .search-card{width:100%;max-width:380px;padding:20px;border-radius:16px;background:var(--bg-panel);border:1px solid var(--border-color);display:flex;flex-direction:column;gap:12px}
+      #contact-search-input{width:100%;min-height:48px;font-size:16px;box-sizing:border-box}
+      #contact-search-modal .search-actions{display:flex;gap:8px}
+      #contact-search-modal .search-actions button{flex:1;min-height:44px;justify-content:center}
+      #contact-search-status{min-height:18px;font-size:12px;color:var(--text-muted);overflow-wrap:anywhere}
+      button,input,select{-webkit-tap-highlight-color:transparent}
+      input,select,textarea{font-size:16px}
+      @media(max-width:600px){#contact-search-modal{align-items:flex-end;padding:12px}#contact-search-modal .search-card{max-width:none;border-radius:18px;padding:18px;padding-bottom:calc(18px + env(safe-area-inset-bottom))}}
+
       /* На узких окнах ПК не сжимаем панель чата до нечитаемой ширины. */
       @media (max-width: 900px) {
         #app { grid-template-columns: 230px minmax(0, 1fr); }
@@ -1072,6 +1084,17 @@
           <option value="#a855f7">Фиолетовый</option>
         </select>
 
+        <h3>🔊 Звуки интерфейса</h3>
+        <label style="display:flex;align-items:center;gap:10px;width:100%;max-width:320px">
+          <input type="checkbox" id="interface-sounds-enabled" style="width:auto" checked>
+          Включить звуки кнопок и сообщений
+        </label>
+        <label style="width:100%;max-width:320px;display:flex;flex-direction:column;gap:6px;font-size:13px">
+          Громкость звуков
+          <input type="range" id="interface-sounds-volume" min="0" max="100" value="35">
+        </label>
+        <div style="font-size:12px;color:var(--text-muted)">На iPhone звук включается после первого нажатия на экран. Настройка сохраняется на этом устройстве.</div>
+
         <h3>🔔 Рингтон звонка (до 46 МБ)</h3>
         <label class="call-btn" style="justify-content:center; width:100%; max-width:320px;">
           📁 Выбрать аудиофайл
@@ -1116,6 +1139,20 @@
           <input id="input" autocomplete="off" placeholder="Сообщение..." />
           <button class="btn-icon btn-send" id="send-btn">➔</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Встроенное окно поиска, удобное для iPhone и Safari -->
+  <div id="contact-search-modal" role="dialog" aria-modal="true" aria-labelledby="contact-search-title">
+    <div class="search-card">
+      <h3 id="contact-search-title" style="margin:0">Поиск пользователя</h3>
+      <div id="contact-search-hint" style="font-size:13px;color:var(--text-muted)">Введи UID пользователя.</div>
+      <input id="contact-search-input" class="input-field" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="user-...">
+      <div id="contact-search-status" role="status" aria-live="polite"></div>
+      <div class="search-actions">
+        <button type="button" class="call-btn danger" id="contact-search-cancel">Отмена</button>
+        <button type="button" class="call-btn" id="contact-search-submit">Найти</button>
       </div>
     </div>
   </div>
@@ -1470,19 +1507,46 @@
     });
     let activeOnlineUids = [];
 
-    document.getElementById('search-uid-btn').addEventListener('click', () => {
-      const uid = prompt('Введите UID пользователя (например, user-...):');
-      if (uid && uid.trim()) socket.emit('find-user-by-uid', { uid: uid.trim() });
-    });
+    const contactSearchModal = document.getElementById('contact-search-modal');
+    const contactSearchInput = document.getElementById('contact-search-input');
+    const contactSearchStatus = document.getElementById('contact-search-status');
+    let contactSearchMode = 'uid';
+    function openContactSearch(mode) {
+      contactSearchMode = mode;
+      document.getElementById('contact-search-title').textContent = mode === 'uid' ? '🆔 Поиск по UID' : '📱 Поиск по номеру';
+      document.getElementById('contact-search-hint').textContent = mode === 'uid'
+        ? 'Вставь UID друга. Его можно скопировать в профиле или получить через QR-код.'
+        : 'Введи номер с кодом страны. Пользователь должен разрешить поиск по номеру.';
+      contactSearchInput.type = mode === 'phone' ? 'tel' : 'text';
+      contactSearchInput.inputMode = mode === 'phone' ? 'tel' : 'text';
+      contactSearchInput.placeholder = mode === 'uid' ? 'user-...' : '+79990000000';
+      contactSearchInput.value = '';
+      contactSearchStatus.textContent = '';
+      contactSearchModal.classList.add('active');
+      setTimeout(() => contactSearchInput.focus(), 80);
+    }
+    function closeContactSearch() { contactSearchModal.classList.remove('active'); }
+    function submitContactSearch() {
+      const value = contactSearchInput.value.trim();
+      if (!value) { contactSearchStatus.textContent = 'Сначала введи значение для поиска.'; return; }
+      contactSearchStatus.textContent = 'Ищем…';
+      if (contactSearchMode === 'uid') socket.emit('find-user-by-uid', { uid: value });
+      else socket.emit('sync-contacts', [value]);
+    }
+    document.getElementById('search-uid-btn').addEventListener('click', () => openContactSearch('uid'));
+    document.getElementById('contact-search-cancel').addEventListener('click', closeContactSearch);
+    document.getElementById('contact-search-submit').addEventListener('click', submitContactSearch);
+    contactSearchInput.addEventListener('keydown', event => { if (event.key === 'Enter') submitContactSearch(); });
+    contactSearchModal.addEventListener('click', event => { if (event.target === contactSearchModal) closeContactSearch(); });
 
     socket.on('uid-search-error', (data) => {
-      alert(data && data.error ? data.error : 'Не удалось выполнить поиск по UID.');
+      contactSearchStatus.textContent = data && data.error ? data.error : 'Не удалось выполнить поиск по UID.';
     });
 
     socket.on('uid-search-result', (data) => {
       const user = data && data.user;
       if (!user) {
-        alert('Пользователь с таким UID не найден.');
+        contactSearchStatus.textContent = 'Пользователь с таким UID не найден.';
         return;
       }
       const existingIdx = contacts.findIndex(c => c.uid === user.uid);
@@ -1494,10 +1558,14 @@
       }
       localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
       renderContacts();
-      alert('Пользователь найден и добавлен в контакты.');
+      contactSearchStatus.textContent = 'Пользователь найден и добавлен в контакты.';
+      setTimeout(closeContactSearch, 900);
     });
 
     document.getElementById('sync-sim-btn').addEventListener('click', async () => {
+      openContactSearch('phone');
+      return;
+      /* Импорт адресной книги оставлен в коде для будущего отдельного элемента управления. */
       let extractedPhones = [];
       if ('contacts' in navigator && 'ContactsManager' in window) {
         try {
@@ -1531,7 +1599,7 @@
     });
 
     socket.on('phone-search-error', (data) => {
-      alert(data && data.error ? data.error : 'Не удалось выполнить поиск по номерам.');
+      contactSearchStatus.textContent = data && data.error ? data.error : 'Не удалось выполнить поиск по номерам.';
     });
 
     socket.on('contacts-synced', (foundContacts) => {
@@ -1550,7 +1618,8 @@
       });
       localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
       renderContacts();
-      alert(newCount > 0 ? `🎉 Найдено новых пользователей: ${newCount}!` : 'Поиск завершен.');
+      contactSearchStatus.textContent = newCount > 0 ? 'Найдено новых пользователей: ' + newCount + '.' : 'Поиск завершён. Совпадений нет.';
+      setTimeout(closeContactSearch, 1300);
     });
 
     socket.on('online-users-list', (onlineUids) => {
@@ -1821,6 +1890,51 @@
       if (el) el.remove();
     });
 
+    // Лёгкие синтезированные звуки интерфейса без внешних аудиофайлов.
+    (() => {
+      const enabledEl = document.getElementById('interface-sounds-enabled');
+      const volumeEl = document.getElementById('interface-sounds-volume');
+      const enabledKey = 'khram_interface_sounds';
+      const volumeKey = 'khram_interface_volume';
+      enabledEl.checked = localStorage.getItem(enabledKey) !== 'false';
+      volumeEl.value = localStorage.getItem(volumeKey) || '35';
+      let audioContext = null;
+      let lastButtonSound = 0;
+      function playTone(kind) {
+        if (!enabledEl.checked) return;
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        try {
+          audioContext = audioContext || new AudioCtx();
+          if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+          const now = audioContext.currentTime;
+          const gain = audioContext.createGain();
+          const osc = audioContext.createOscillator();
+          const volume = Math.max(0, Math.min(1, Number(volumeEl.value) / 100)) * 0.13;
+          const notes = kind === 'send' ? [660, 880] : kind === 'receive' ? [520, 660] : [440];
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), now + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + (kind === 'button' ? 0.065 : 0.16));
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(notes[0], now);
+          if (notes.length > 1) osc.frequency.setValueAtTime(notes[1], now + 0.07);
+          osc.connect(gain); gain.connect(audioContext.destination);
+          osc.start(now); osc.stop(now + (kind === 'button' ? 0.07 : 0.17));
+        } catch (error) { console.debug('Звук интерфейса недоступен:', error); }
+      }
+      enabledEl.addEventListener('change', () => localStorage.setItem(enabledKey, String(enabledEl.checked)));
+      volumeEl.addEventListener('input', () => localStorage.setItem(volumeKey, volumeEl.value));
+      document.addEventListener('click', event => {
+        const button = event.target.closest('button.call-btn,button.btn-icon,button.tab-btn');
+        if (!button || button.id === 'send-btn') return;
+        const now = Date.now();
+        if (now - lastButtonSound < 65) return;
+        lastButtonSound = now;
+        playTone('button');
+      }, true);
+      window.khramPlayInterfaceSound = playTone;
+    })();
+
     function sendMessage() {
       const input = document.getElementById('input');
       const text = input.value.trim();
@@ -1843,6 +1957,7 @@
       appendMessageToUI(msgData);
       saveMessageToHistory(currentChatUid, msgData);
       socket.emit('chat message', msgData);
+      window.khramPlayInterfaceSound?.('send');
       input.value = '';
     }
 
@@ -1901,6 +2016,7 @@
     });
 
     socket.on('chat message', (msg) => {
+      if (msg && msg.senderUid !== myProfile.uid) window.khramPlayInterfaceSound?.('receive');
       let chatKeyUid;
 
       if (msg.isGroup) {
