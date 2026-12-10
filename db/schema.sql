@@ -73,3 +73,13 @@ CREATE TABLE IF NOT EXISTS user_rooms (
   visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'public')),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+
+-- Per-account chat appearance; does not alter other participants' view.
+CREATE TABLE IF NOT EXISTS user_chat_preferences (
+  user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  chat_id TEXT NOT NULL,
+  preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_uid, chat_id)
+);
