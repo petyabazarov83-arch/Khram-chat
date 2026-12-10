@@ -813,7 +813,7 @@ io.on('connection', (socket) => {
   socket.on('profile-updated', data => {
     if (!socket.authUser || !data || typeof data.avatar !== 'string') return;
     const avatar = data.avatar;
-    if (avatar.length > 250000 || (avatar && !/^data:image\\/(png|jpeg|webp|gif);base64,/.test(avatar))) return;
+    if (avatar.length > 250000 || (avatar && !/^data:image\/(png|jpeg|webp|gif);base64,/.test(avatar))) return;
     socket.authUser = { ...socket.authUser, avatar };
     users.set(socket.id, socket.authUser);
     io.emit('user-profile-updated', {
