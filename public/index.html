@@ -4,6 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Храм</title>
+  <meta name="theme-color" content="#0b0e14">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="shortcut icon" href="/favicon.svg">
+  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js" defer></script>
 
   <!-- Подключение PWA Manifest и Client Script для приложений -->
   <link rel="manifest" href="manifest.json">
@@ -1022,6 +1026,18 @@
 
         <div style="font-size: 13px; color: var(--text-muted); margin-top:10px;">ВАШ UID:</div>
         <div class="uid-box" id="my-uid">Загрузка...</div>
+        <div id="khram-qr-panel" style="width:100%;max-width:320px;display:flex;flex-direction:column;align-items:center;gap:9px;margin-top:10px;">
+          <button type="button" class="call-btn" id="khram-show-qr" style="width:100%;justify-content:center;">▦ Показать мой QR-код</button>
+          <div id="khram-qr-content" hidden style="width:100%;padding:14px;background:#fff;border-radius:12px;text-align:center;">
+            <canvas id="khram-qr-canvas" style="max-width:100%;height:auto;"></canvas>
+            <div style="color:#111827;font-size:12px;margin-top:8px;">Отсканируй, чтобы добавить меня в контакты</div>
+          </div>
+          <div style="display:flex;gap:8px;width:100%;">
+            <button type="button" class="call-btn" id="khram-copy-uid" style="flex:1;justify-content:center;">Копировать UID</button>
+            <button type="button" class="call-btn" id="khram-share-uid" style="flex:1;justify-content:center;">Поделиться</button>
+          </div>
+          <div id="khram-qr-status" role="status" style="font-size:11px;color:var(--text-muted);text-align:center;"></div>
+        </div>
       </div>
     </div>
 
@@ -1180,6 +1196,34 @@
     localStorage.setItem('khram_uid', myProfile.uid);
 
     document.getElementById('my-uid').textContent = myProfile.uid;
+    (() => {
+      const show = document.getElementById('khram-show-qr');
+      const content = document.getElementById('khram-qr-content');
+      const canvas = document.getElementById('khram-qr-canvas');
+      const status = document.getElementById('khram-qr-status');
+      const uid = myProfile.uid;
+      show.addEventListener('click', async () => {
+        content.hidden = false;
+        if (window.QRCode && typeof window.QRCode.toCanvas === 'function') {
+          try {
+            await window.QRCode.toCanvas(canvas, uid, { width: 220, margin: 2, color: { dark: '#111827', light: '#ffffff' } });
+            status.textContent = 'QR-код содержит только твой UID.';
+          } catch { status.textContent = 'Не удалось создать QR-код. Можно скопировать UID ниже.'; }
+        } else {
+          status.textContent = 'Библиотека QR пока не загрузилась. Попробуй обновить страницу или скопируй UID.';
+        }
+      });
+      document.getElementById('khram-copy-uid').addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(uid); status.textContent = 'UID скопирован.'; }
+        catch { status.textContent = 'Не удалось скопировать автоматически. Выдели UID вручную.'; }
+      });
+      document.getElementById('khram-share-uid').addEventListener('click', async () => {
+        try {
+          if (navigator.share) await navigator.share({ title: 'Мой профиль в ХРАМе', text: 'Найди меня в ХРАМе по UID: ' + uid });
+          else { await navigator.clipboard.writeText(uid); status.textContent = 'Поделиться недоступно — UID скопирован.'; }
+        } catch (error) { if (error.name !== 'AbortError') status.textContent = 'Не удалось открыть меню отправки.'; }
+      });
+    })();
     document.getElementById('username-input').value = myProfile.username;
     document.getElementById('phone-input').value = myProfile.phone;
     document.getElementById('phone-search-enabled').checked = Boolean(myProfile.phoneSearchEnabled);
