@@ -34,9 +34,8 @@ These assumptions cannot simply be carried over to a serverless deployment.
    - Run schema initialization safely once; do not allow simultaneous cold starts to race migrations.
 
 4. **Persistent uploads**
-   - Remove reliance on `multer.diskStorage` and local `data/uploads` for Vercel.
-   - Use persistent object storage. For files up to the current 50 MB application limit, use a direct-to-storage upload flow rather than sending the full file through a Function request.
-   - Preserve private access: upload authorization, short-lived signed download links, filename/key validation, and ownership/access checks must remain enforced.
+   - The Vercel path now deliberately returns HTTP 503 for upload/download routes instead of writing to ephemeral function storage.
+   - Persistent object storage and a direct-to-storage upload flow are still required before media uploads can be enabled again. Preserve private access: upload authorization, short-lived signed download links, filename/key validation, and ownership/access checks must remain enforced.
    - Do not make private chat media publicly readable as a shortcut.
 
 5. **Time capsules**
@@ -67,3 +66,12 @@ These assumptions cannot simply be carried over to a serverless deployment.
 - Never commit secrets. Set secrets only in the deployment provider's environment-variable settings; never ask the user to paste them into chat.
 - Do not run database or upload backups as part of this migration without explicit approval, because they contain user data.
 - Do not point the production domain at staging until all checks pass and the user explicitly approves cutover.
+
+
+## Implemented on the staging branch
+
+- Vercel exports the HTTP server instead of opening its own listening port.
+- Local/Docker startup remains available.
+- Socket.IO uses WebSocket transport with automatic reconnect; Redis is required on Vercel for cross-instance rooms and presence.
+- Vercel file uploads/downloads are intentionally disabled until durable private object storage is implemented.
+- Time-capsule background delivery remains a staging blocker because the local timer is not run in Vercel Functions.
