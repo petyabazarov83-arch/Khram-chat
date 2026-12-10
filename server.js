@@ -51,7 +51,7 @@ app.get('/uploads/:filename', (req, res) => {
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// ICE-конфигурация для WebRTC. TURN подключается через переменные окружения Render.
+// ICE-конфигурация для WebRTC. TURN подключается через переменные окружения сервера.
 app.get('/api/ice-config', (req, res) => {
   const iceServers = [
     { urls: 'stun:stun.l.google.com:19302' },
