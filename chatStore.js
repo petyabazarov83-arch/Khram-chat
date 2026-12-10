@@ -40,6 +40,18 @@ function createChatStore(pool, objectStorage = null) {
     return { chatId, message: payload };
   }
 
+  async function updateMessageStatus(actor, data, status) {
+    if (!actor || !data || !data.msgId || !data.targetUid || !['delivered', 'read'].includes(status)) return null;
+    if (data.isGroup) return null;
+    const chatId = directChatId(actor.uid, String(data.targetUid));
+    const result = await pool.query(
+      "UPDATE messages SET payload=jsonb_set(payload, '{status}', to_jsonb(CASE WHEN $1='read' THEN 'read' ELSE COALESCE(payload->>'status','delivered') END), true) WHERE id=$2 AND chat_id=$3 AND sender_uid=$4 AND target_uid=$5 RETURNING id, sender_uid, payload",
+      [status, String(data.msgId), chatId, String(data.targetUid), actor.uid]
+    );
+    if (!result.rowCount) return null;
+    return { id: result.rows[0].id, senderUid: result.rows[0].sender_uid, status: result.rows[0].payload.status };
+  }
+
   async function saveBotReply(actor, reply) {
     const chatId = directChatId(actor.uid, 'bot-assistant');
     await pool.query(
@@ -156,6 +168,6 @@ function createChatStore(pool, objectStorage = null) {
     await pool.query('INSERT INTO hidden_chats (user_uid,chat_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [actor.uid, directChatId(actor.uid, otherUid)]);
   }
 
-  return { saveMessage, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, deleteGroup, hideDirectChat, canSignalTarget };
+  return { saveMessage, updateMessageStatus, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, deleteGroup, hideDirectChat, canSignalTarget };
 }
 module.exports = { createChatStore };
