@@ -70,6 +70,7 @@ function createAuth({ app, io }) {
       + "CREATE INDEX IF NOT EXISTS chat_chronicle_scope ON chat_chronicle (chat_id,is_group,event_date,created_at);"
       + "CREATE TABLE IF NOT EXISTS chat_games (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, host_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, question TEXT NOT NULL, options JSONB NOT NULL, answer_index INTEGER NOT NULL CHECK (answer_index BETWEEN 0 AND 3), scores JSONB NOT NULL DEFAULT '{}'::jsonb, answers JSONB NOT NULL DEFAULT '{}'::jsonb, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','finished')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
       + "CREATE INDEX IF NOT EXISTS chat_games_scope ON chat_games (chat_id,is_group,created_at DESC);"
+      + "CREATE UNIQUE INDEX IF NOT EXISTS chat_games_one_active ON chat_games (chat_id,is_group) WHERE status='active';"
       + "CREATE INDEX IF NOT EXISTS time_capsules_due ON time_capsules (open_at) WHERE status='pending';"
     );
   }
