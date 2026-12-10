@@ -330,6 +330,22 @@ function createAuth({ app, io }) {
     }
   });
 
+  async function findUserByUid(actor, uid, sourceIp = '') {
+    if (!actor) return null;
+    const targetUid = String(uid || '').trim();
+    if (!/^user-[0-9a-f-]{36}$/i.test(targetUid)) return null;
+    if (!allowRequest('uid-search:' + actor.uid, 20, 60000) || !allowRequest('uid-search-ip:' + String(sourceIp), 60, 60000)) {
+      throw new Error('Слишком много поисковых запросов. Подождите минуту.');
+    }
+    if (targetUid === actor.uid) return null;
+    const result = await pool.query(
+      'SELECT uid,username,avatar FROM users WHERE uid=$1 AND uid<>$2 LIMIT 1',
+      [targetUid, actor.uid]
+    );
+    const row = result.rows[0];
+    return row ? { uid: row.uid, name: row.username, avatar: row.avatar || '' } : null;
+  }
+
   async function findContactsByPhones(actor, phones, sourceIp = '') {
     if (!actor || !Array.isArray(phones)) return [];
     if (!allowRequest('phone-search:' + actor.uid, 10, 60000) || !allowRequest('phone-search-ip:' + String(sourceIp), 30, 60000)) {
@@ -362,7 +378,7 @@ function createAuth({ app, io }) {
     get passwordAuthEnabled() { return passwordAuthEnabled; },
     get sessionAuthEnabled() { return sessionAuthEnabled; },
     get testLoginEnabled() { return testLoginEnabled; },
-    pool, httpAuth, findContactsByPhones
+    pool, httpAuth, findContactsByPhones, findUserByUid
   };
 }
 module.exports = { createAuth, normalizePhone };
