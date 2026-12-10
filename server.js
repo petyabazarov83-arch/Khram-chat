@@ -9,6 +9,7 @@ const { createAuth } = require('./auth');
 const { createLocalStorage } = require('./storage');
 const { normalizeRoom } = require('./roomData');
 const { normalizeChatAtmosphere } = require('./chatAtmosphere');
+const { normalizeVoicePreferences } = require('./voicePreferences');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -171,6 +172,39 @@ app.put('/api/room', auth.httpAuth, async (req, res) => {
 });
 
 // Public room endpoint exposes only the owner's explicitly published room.
+
+
+app.get('/api/preferences', auth.httpAuth, async (req, res) => {
+  try {
+    const result = await auth.pool.query('SELECT preferences FROM user_preferences WHERE user_uid=$1', [req.authUser.uid]);
+    res.set('Cache-Control', 'no-store');
+    res.json({ preferences: result.rows[0]?.preferences || { voiceStyle: 'wave' } });
+  } catch (error) {
+    console.error('Не удалось загрузить настройки пользователя:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить настройки.' });
+  }
+});
+
+app.put('/api/preferences', auth.httpAuth, async (req, res) => {
+  let preferences;
+  try {
+    preferences = normalizeVoicePreferences(req.body);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Некорректные настройки.' });
+  }
+  try {
+    await auth.pool.query(
+      'INSERT INTO user_preferences (user_uid,preferences,updated_at) VALUES ($1,$2::jsonb,NOW()) ' +
+      'ON CONFLICT (user_uid) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=NOW()',
+      [req.authUser.uid, JSON.stringify(preferences)]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ preferences });
+  } catch (error) {
+    console.error('Не удалось сохранить настройки пользователя:', error.message);
+    res.status(500).json({ error: 'Не удалось сохранить настройки.' });
+  }
+});
 
 app.get('/api/chat-preferences/:chatId', auth.httpAuth, async (req, res) => {
   const chatId = String(req.params.chatId || '');
