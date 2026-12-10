@@ -45,7 +45,7 @@ function createChatStore(pool, objectStorage = null) {
     if (data.isGroup) return null;
     const chatId = directChatId(actor.uid, String(data.targetUid));
     const result = await pool.query(
-      "UPDATE messages SET payload=jsonb_set(payload, '{status}', to_jsonb(CASE WHEN $1='read' THEN 'read' ELSE COALESCE(payload->>'status','delivered') END), true) WHERE id=$2 AND chat_id=$3 AND sender_uid=$4 AND target_uid=$5 RETURNING id, sender_uid, payload",
+      "UPDATE messages SET payload=jsonb_set(payload, '{status}', to_jsonb(CASE WHEN $1='read' OR payload->>'status'='read' THEN 'read' ELSE 'delivered' END), true) WHERE id=$2 AND chat_id=$3 AND sender_uid=$4 AND target_uid=$5 RETURNING id, sender_uid, payload",
       [status, String(data.msgId), chatId, String(data.targetUid), actor.uid]
     );
     if (!result.rowCount) return null;
