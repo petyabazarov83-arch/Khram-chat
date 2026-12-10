@@ -1450,6 +1450,12 @@
     let currentChatUid = null;
     let isCurrentGroup = false;
     window.khramGetCurrentChat = () => currentChatUid ? { uid: currentChatUid, isGroup: isCurrentGroup } : null;
+    window.khramOpenChat = (uid) => {
+      const group = myGroups.find(item => item.id === uid);
+      if (group) return openChat(group.id, group.name, '', true);
+      const contact = contacts.find(item => item.uid === uid);
+      if (contact) return openChat(contact.uid, contact.name, contact.avatar, false);
+    };
 
     function getHistoryKey(targetUid) {
       return `khram_history_${myProfile.uid}_${targetUid}`;
