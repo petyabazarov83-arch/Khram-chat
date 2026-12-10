@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0b0e14">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.svg">
-  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 
   <!-- Подключение PWA Manifest и Client Script для приложений -->
   <link rel="manifest" href="manifest.json">
@@ -1035,7 +1035,7 @@
             <div style="font-size:11px;color:var(--text-muted);">Если камера или распознавание QR недоступны, используй кнопку 🆔 вверху и введи UID вручную.</div>
           </div>
           <div id="khram-qr-content" hidden style="width:100%;padding:14px;background:#fff;border-radius:12px;text-align:center;">
-            <canvas id="khram-qr-canvas" style="max-width:100%;height:auto;"></canvas>
+            <div id="khram-qr-canvas" style="width:220px;height:220px;margin:0 auto;display:flex;align-items:center;justify-content:center;"></div>
             <div style="color:#111827;font-size:12px;margin-top:8px;">Отсканируй, чтобы добавить меня в контакты</div>
           </div>
           <div style="display:flex;gap:8px;width:100%;">
@@ -1205,18 +1205,32 @@
     (() => {
       const show = document.getElementById('khram-show-qr');
       const content = document.getElementById('khram-qr-content');
-      const canvas = document.getElementById('khram-qr-canvas');
+      const qrContainer = document.getElementById('khram-qr-canvas');
       const status = document.getElementById('khram-qr-status');
       const uid = myProfile.uid;
-      show.addEventListener('click', async () => {
+      let qrReady = false;
+      show.addEventListener('click', () => {
         content.hidden = false;
-        if (window.QRCode && typeof window.QRCode.toCanvas === 'function') {
+        if (qrReady) return;
+        if (typeof window.QRCode === 'function') {
           try {
-            await window.QRCode.toCanvas(canvas, uid, { width: 220, margin: 2, color: { dark: '#111827', light: '#ffffff' } });
+            qrContainer.replaceChildren();
+            new window.QRCode(qrContainer, {
+              text: uid,
+              width: 220,
+              height: 220,
+              colorDark: '#111827',
+              colorLight: '#ffffff',
+              correctLevel: window.QRCode.CorrectLevel.M
+            });
+            qrReady = true;
             status.textContent = 'QR-код содержит только твой UID.';
-          } catch { status.textContent = 'Не удалось создать QR-код. Можно скопировать UID ниже.'; }
+          } catch (error) {
+            status.textContent = 'Не удалось создать QR-код. Можно скопировать UID ниже.';
+            console.warn('QR generation error:', error);
+          }
         } else {
-          status.textContent = 'Библиотека QR пока не загрузилась. Попробуй обновить страницу или скопируй UID.';
+          status.textContent = 'Не загрузилась библиотека QR. Проверь подключение и обнови страницу.';
         }
       });
       document.getElementById('khram-copy-uid').addEventListener('click', async () => {
@@ -2578,27 +2592,105 @@
       }
     }
 
+    let activeGroupCallId = null;
+    let incomingGroupCallId = null;
+
+    async function createGroupPeerOffer(peerUid, groupId) {
+      if (!activeGroupCallId || activeGroupCallId !== groupId || peerUid === myProfile.uid || peerConnections[peerUid]) return;
+      try {
+        const pc = createPeerConnection(peerUid);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.emit('group-call-offer', { groupId, targetUid: peerUid, offer: pc.localDescription });
+      } catch (error) {
+        console.warn('Не удалось создать соединение с участником группы:', peerUid, error);
+      }
+    }
+
+    socket.on('group-call-peers', async data => {
+      if (!data || data.groupId !== activeGroupCallId || !Array.isArray(data.peers)) return;
+      for (const peerUid of data.peers) {
+        if (String(myProfile.uid) < String(peerUid)) await createGroupPeerOffer(peerUid, data.groupId);
+      }
+    });
+
+    socket.on('group-call-peer-joined', data => {
+      if (!data || data.groupId !== activeGroupCallId || !data.uid) return;
+      if (String(myProfile.uid) < String(data.uid)) createGroupPeerOffer(data.uid, data.groupId);
+    });
+
+    socket.on('group-call-offer', async data => {
+      if (!data || data.groupId !== activeGroupCallId || !data.fromUid || !data.offer) return;
+      try {
+        await initLocalStream();
+        const pc = createPeerConnection(data.fromUid);
+        await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+        await flushIceCandidates(data.fromUid, pc);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        socket.emit('group-call-answer', { groupId: data.groupId, targetUid: data.fromUid, answer: pc.localDescription });
+      } catch (error) {
+        console.error('Ошибка подключения участника группового звонка:', error);
+      }
+    });
+
+    socket.on('group-call-answer', async data => {
+      const pc = data?.fromUid ? peerConnections[data.fromUid] : null;
+      if (!pc || !data.answer || data.groupId !== activeGroupCallId) return;
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+        await flushIceCandidates(data.fromUid, pc);
+      } catch (error) {
+        console.warn('Не удалось принять ответ участника группового звонка:', error);
+      }
+    });
+
+    socket.on('group-call-peer-left', data => {
+      if (!data || data.groupId !== activeGroupCallId || !data.uid) return;
+      const pc = peerConnections[data.uid];
+      if (pc) pc.close();
+      delete peerConnections[data.uid];
+      delete pendingIceCandidates[data.uid];
+      removeRemoteVideo(data.uid);
+    });
+
+    socket.on('group-call-error', data => {
+      alert(data?.error || 'Не удалось подключиться к групповому звонку.');
+    });
+
+    socket.on('group-call-invitation', data => {
+      if (!data?.groupId || data.groupId !== currentChatUid || !isCurrentGroup || activeGroupCallId) return;
+      incomingGroupCallId = data.groupId;
+      document.getElementById('call-username').textContent = 'Групповой звонок: ' + (data.fromName || 'участник');
+      acceptCallBtn.style.display = 'flex';
+      callModal.classList.add('active');
+      if (customRingtone) {
+        ringtoneAudio.loop = true;
+        ringtoneAudio.play().catch(() => {});
+      }
+    });
+
     document.getElementById('start-call-btn').addEventListener('click', async () => {
       if (!currentChatUid) return;
       try {
         await initLocalStream();
         callModal.classList.add('active');
         acceptCallBtn.style.display = 'none';
-        const targets = isCurrentGroup
-          ? (myGroups.find(group => group.id === currentChatUid)?.members || []).filter(uid => uid !== myProfile.uid)
-          : [currentChatUid];
-        if (!targets.length) throw new Error('Не найдены участники звонка.');
-        for (const targetUid of targets) {
-          const pc = createPeerConnection(targetUid);
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          socket.emit('call-user', {
-            senderUid: myProfile.uid,
-            targetUid,
-            isGroup: isCurrentGroup,
-            offer: pc.localDescription
-          });
+        if (isCurrentGroup) {
+          activeGroupCallId = currentChatUid;
+          incomingGroupCallId = null;
+          socket.emit('group-call-join', { groupId: activeGroupCallId });
+          return;
         }
+        const targetUid = currentChatUid;
+        const pc = createPeerConnection(targetUid);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.emit('call-user', {
+          targetUid,
+          isGroup: false,
+          offer: pc.localDescription
+        });
       } catch (error) {
         alert('Не удалось начать звонок: ' + (error.message || error));
         endCall(false);
@@ -2619,12 +2711,19 @@
     });
 
     acceptCallBtn.addEventListener('click', async () => {
-      if (!incomingOfferData) return;
       acceptCallBtn.style.display = 'none';
       ringtoneAudio.pause();
       ringtoneAudio.currentTime = 0;
       try {
         await initLocalStream();
+        if (incomingGroupCallId) {
+          activeGroupCallId = incomingGroupCallId;
+          incomingGroupCallId = null;
+          callModal.classList.add('active');
+          socket.emit('group-call-join', { groupId: activeGroupCallId });
+          return;
+        }
+        if (!incomingOfferData) return;
         const remoteUid = incomingOfferData.fromUid;
         const pc = createPeerConnection(remoteUid);
         await pc.setRemoteDescription(new RTCSessionDescription(incomingOfferData.offer));
@@ -2633,7 +2732,7 @@
         await pc.setLocalDescription(answer);
         socket.emit('make-answer', {
           targetUid: remoteUid,
-          isGroup: incomingOfferData.isGroup,
+          isGroup: false,
           answer: pc.localDescription
         });
         incomingOfferData = null;
@@ -2685,9 +2784,13 @@
       ringtoneAudio.pause();
       ringtoneAudio.currentTime = 0;
       if (screenStream) stopScreenSharing();
-      if (notifyPeer && currentChatUid) {
-        socket.emit('end-call', { targetUid: currentChatUid, isGroup: isCurrentGroup });
+      if (activeGroupCallId) {
+        if (notifyPeer) socket.emit('group-call-leave', { groupId: activeGroupCallId });
+        activeGroupCallId = null;
+      } else if (notifyPeer && currentChatUid && !isCurrentGroup) {
+        socket.emit('end-call', { targetUid: currentChatUid, isGroup: false });
       }
+      incomingGroupCallId = null;
       Object.values(peerConnections).forEach(pc => pc.close());
       Object.keys(peerConnections).forEach(uid => {
         removeRemoteVideo(uid);
