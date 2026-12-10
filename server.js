@@ -856,6 +856,16 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('find-user-by-uid', async (data) => {
+    if (!socket.authUser) return;
+    try {
+      const user = await auth.findUserByUid(socket.authUser, data && data.uid, socket.handshake.address);
+      socket.emit('uid-search-result', { user, requestedUid: String(data && data.uid || '').trim() });
+    } catch (error) {
+      socket.emit('uid-search-error', { error: error.message || 'Не удалось выполнить поиск по UID.' });
+    }
+  });
+
   socket.on('sync-contacts', async (phones) => {
     if (!socket.authUser || !Array.isArray(phones)) return;
     try {
