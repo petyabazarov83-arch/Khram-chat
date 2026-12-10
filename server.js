@@ -695,6 +695,8 @@ async function deliverDueCapsules() {
 }
 
 const BOT_UID = 'bot-assistant';
+// Active group-call roster: groupId -> Set of authenticated participant UIDs.
+const activeGroupCalls = new Map();
 
 io.on('connection', (socket) => {
   socket.userData = socket.authUser || null;
@@ -931,6 +933,76 @@ io.on('connection', (socket) => {
     });
   });
 
+  async function isGroupMember(groupId, uid) {
+    if (!groupId || groupId.length > 180 || !uid) return false;
+    const result = await auth.pool.query(
+      'SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2 LIMIT 1',
+      [groupId, uid]
+    );
+    return result.rowCount > 0;
+  }
+
+  socket.on('group-call-join', async (data) => {
+    if (!socket.authUser || !data || typeof data.groupId !== 'string') return;
+    const groupId = data.groupId;
+    try {
+      if (!(await isGroupMember(groupId, socket.authUser.uid))) {
+        socket.emit('group-call-error', { error: 'Нет доступа к групповому звонку.' });
+        return;
+      }
+      let roster = activeGroupCalls.get(groupId);
+      if (!roster) { roster = new Set(); activeGroupCalls.set(groupId, roster); }
+      const isNewParticipant = !roster.has(socket.authUser.uid);
+      const peers = Array.from(roster).filter(uid => uid !== socket.authUser.uid);
+      roster.add(socket.authUser.uid);
+      socket.emit('group-call-peers', { groupId, peers });
+      if (isNewParticipant) {
+        socket.to(groupId).emit('group-call-peer-joined', {
+          groupId, uid: socket.authUser.uid, name: socket.authUser.username
+        });
+        socket.to(groupId).emit('group-call-invitation', {
+          groupId, fromUid: socket.authUser.uid, fromName: socket.authUser.username
+        });
+      }
+    } catch (error) {
+      console.error('Не удалось подключить участника к групповому звонку:', error.message);
+      socket.emit('group-call-error', { error: 'Не удалось подключиться к групповому звонку.' });
+    }
+  });
+
+  socket.on('group-call-leave', async (data) => {
+    if (!socket.authUser || !data || typeof data.groupId !== 'string') return;
+    const groupId = data.groupId;
+    try {
+      if (!(await isGroupMember(groupId, socket.authUser.uid))) return;
+      const roster = activeGroupCalls.get(groupId);
+      if (!roster || !roster.delete(socket.authUser.uid)) return;
+      socket.to(groupId).emit('group-call-peer-left', { groupId, uid: socket.authUser.uid });
+      if (!roster.size) activeGroupCalls.delete(groupId);
+    } catch (error) {
+      console.error('Не удалось отключить участника группового звонка:', error.message);
+    }
+  });
+
+  async function relayGroupCallSignal(eventName, data, field) {
+    if (!socket.authUser || !data || typeof data.groupId !== 'string' || typeof data.targetUid !== 'string') return;
+    const groupId = data.groupId;
+    const targetUid = data.targetUid;
+    if (targetUid === socket.authUser.uid) return;
+    const roster = activeGroupCalls.get(groupId);
+    if (!roster || !roster.has(socket.authUser.uid) || !roster.has(targetUid)) return;
+    if (!(await isGroupMember(groupId, socket.authUser.uid)) || !(await isGroupMember(groupId, targetUid))) return;
+    const payload = data[field];
+    if (!payload || typeof payload !== 'object') return;
+    try {
+      if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > 100000) return;
+    } catch { return; }
+    io.to(targetUid).emit(eventName, { groupId, fromUid: socket.authUser.uid, [field]: payload });
+  }
+
+  socket.on('group-call-offer', data => relayGroupCallSignal('group-call-offer', data, 'offer'));
+  socket.on('group-call-answer', data => relayGroupCallSignal('group-call-answer', data, 'answer'));
+
   socket.on('end-call', async (data) => {
     if (!(await canRelaySignal(data))) return;
     io.to(String(data.targetUid)).emit('call-ended', { fromUid: socket.authUser.uid });
@@ -938,6 +1010,12 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     users.delete(socket.id);
+    for (const [groupId, roster] of activeGroupCalls) {
+      if (roster.delete(socket.authUser.uid)) {
+        socket.to(groupId).emit('group-call-peer-left', { groupId, uid: socket.authUser.uid });
+        if (!roster.size) activeGroupCalls.delete(groupId);
+      }
+    }
     broadcastOnlineUsers();
   });
 
