@@ -255,6 +255,21 @@
       .khram-capsule-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;border:1px solid var(--border-color);border-radius:12px;padding:10px}
       .khram-capsule-row p{margin:5px 0 0;font-size:13px;color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere}
       .khram-capsule-row .khram-room-close{width:auto;padding:0 10px;flex:0 0 auto}
+      .khram-board-overlay{display:none;position:fixed;inset:0;z-index:3300;background:rgba(0,0,0,.8);padding:12px;overflow:auto;align-items:center;justify-content:center}
+      .khram-board-overlay.active{display:flex}
+      .khram-board-dialog{width:min(560px,100%);max-height:calc(100dvh - 24px);overflow:auto;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:18px;padding:18px;color:var(--text-main)}
+      .khram-board-dialog h2{margin:0;color:var(--brand-color)}
+      .khram-board-form{display:flex;flex-direction:column;gap:9px;margin:14px 0}
+      .khram-board-form .input-field{width:100%;max-width:none}
+      .khram-board-inputs{display:grid;grid-template-columns:58px minmax(0,1fr);gap:8px}
+      .khram-board-list{display:flex;flex-direction:column;gap:8px}
+      .khram-board-item{display:flex;align-items:center;gap:10px;border:1px solid var(--border-color);border-radius:12px;padding:10px}
+      .khram-board-item.done .khram-board-content strong{text-decoration:line-through;opacity:.65}
+      .khram-board-check,.khram-board-delete{border:1px solid var(--border-color);background:transparent;color:var(--text-main);border-radius:9px;min-width:34px;min-height:34px}
+      .khram-board-content{flex:1;min-width:0}.khram-board-content p{margin:4px 0;color:var(--text-muted);font-size:13px;overflow-wrap:anywhere}
+      .khram-board-content small{font-size:11px;color:var(--text-muted)}
+      .khram-board-delete{color:#ef4444}
+
 
 
       #messages.khram-atmosphere-ocean{background-color:#082f49;background-image:linear-gradient(145deg,rgba(8,47,73,.94),rgba(22,78,99,.92))}
@@ -503,12 +518,79 @@
     window.addEventListener('khram:chat-close',()=>{activeChat=null;button.hidden=true;overlay.classList.remove('active');});
   }
 
+
+  function initSharedBoard() {
+    const header=document.getElementById('chat-header');
+    if(!header||document.getElementById('khram-board-open'))return;
+    const button=make('button','btn-icon','📌');button.type='button';button.id='khram-board-open';button.title='Общая доска';button.hidden=true;
+    const capsuleButton=document.getElementById('khram-capsule-open');
+    if(capsuleButton)capsuleButton.insertAdjacentElement('afterend',button);else header.append(button);
+    const overlay=make('div','khram-board-overlay');
+    const dialog=make('section','khram-board-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+    const top=make('div','khram-atmosphere-top');top.append(make('h2','','Общая доска'));
+    const close=make('button','khram-room-close','✕');close.type='button';close.setAttribute('aria-label','Закрыть');top.append(close);
+    dialog.append(top,make('p','khram-room-muted','Общий список идей и дел для участников этого чата.'));
+    const form=make('form','khram-board-form');
+    const emoji=make('input','input-field');emoji.maxLength=8;emoji.value='📌';emoji.placeholder='📌';
+    const title=make('input','input-field');title.maxLength=100;title.placeholder='Название задачи или идеи';title.required=true;
+    const detail=make('input','input-field');detail.maxLength=240;detail.placeholder='Короткое описание (необязательно)';
+    const row=make('div','khram-board-inputs');row.append(emoji,title);
+    const submit=make('button','call-btn','Добавить на доску');submit.type='submit';
+    const status=make('div','khram-room-status');const list=make('div','khram-board-list');
+    form.append(row,detail,submit,status);dialog.append(form,list);overlay.append(dialog);document.body.append(overlay);
+    let activeChat=null;
+    function apiUrl(){return '/api/boards/'+encodeURIComponent(activeChat.uid)+'?isGroup='+String(activeChat.isGroup);}
+    async function load(){
+      if(!activeChat)return;
+      list.replaceChildren();status.textContent='Загружаем доску…';
+      try{
+        const data=await request(apiUrl());
+        if(!data.items.length){list.append(make('p','khram-room-muted','Доска пока пустая. Добавьте первую карточку.'));status.textContent='';return;}
+        data.items.forEach(item=>{
+          const card=make('article','khram-board-item');
+          const check=make('button','khram-board-check',item.done?'✓':'○');check.type='button';check.setAttribute('aria-label',item.done?'Отметить как невыполненное':'Отметить как выполненное');
+          const content=make('div','khram-board-content');content.append(make('strong','',item.emoji+' '+item.title));
+          if(item.detail)content.append(make('p','',item.detail));
+          content.append(make('small','',item.creatorName||'Участник'));
+          if(item.done)card.classList.add('done');
+          check.addEventListener('click',async()=>{try{await request(apiUrl().replace('/api/boards/','/api/boards/')+'/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({done:!item.done})});await load();}catch(error){status.textContent=error.message;}});
+          card.append(check,content);
+          if(item.creatorUid===localStorage.getItem('khram_uid')){
+            const del=make('button','khram-board-delete','×');del.type='button';del.title='Удалить карточку';
+            del.addEventListener('click',async()=>{try{await request(apiUrl().replace('/api/boards/','/api/boards/')+'/'+encodeURIComponent(item.id),{method:'DELETE'});await load();}catch(error){status.textContent=error.message;}});
+            card.append(del);
+          }
+          list.append(card);
+        });
+        status.textContent=data.items.length+'/50 карточек';
+      }catch(error){status.textContent=error.message;}
+    }
+    button.addEventListener('click',async()=>{if(!activeChat)return;overlay.classList.add('active');await load();});
+    close.addEventListener('click',()=>overlay.classList.remove('active'));
+    overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.classList.remove('active');});
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();if(!activeChat)return;
+      submit.disabled=true;status.textContent='Добавляем…';
+      try{
+        await request(apiUrl(),{method:'POST',body:JSON.stringify({emoji:emoji.value,title:title.value,detail:detail.value})});
+        title.value='';detail.value='';await load();
+      }catch(error){status.textContent=error.message;}
+      finally{submit.disabled=false;}
+    });
+    window.addEventListener('khram:chat-open',event=>{activeChat=event.detail||null;button.hidden=!activeChat||activeChat.uid==='bot-assistant';});
+    window.addEventListener('khram:chat-close',()=>{activeChat=null;button.hidden=true;overlay.classList.remove('active');});
+    if(window.khramSocket)window.khramSocket.on('board-updated',data=>{
+      if(activeChat&&overlay.classList.contains('active')&&data&&data.chatId===activeChat.uid)load();
+    });
+  }
+
   function boot() {
     addStyles();
     initPersonalRoom();
     initChatAtmosphere();
     initVoicePrints();
     initTimeCapsules();
+    initSharedBoard();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
