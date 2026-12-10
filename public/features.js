@@ -269,6 +269,19 @@
       .khram-board-content{flex:1;min-width:0}.khram-board-content p{margin:4px 0;color:var(--text-muted);font-size:13px;overflow-wrap:anywhere}
       .khram-board-content small{font-size:11px;color:var(--text-muted)}
       .khram-board-delete{color:#ef4444}
+      .khram-chronicle-overlay{display:none;position:fixed;inset:0;z-index:3400;background:rgba(0,0,0,.8);padding:12px;overflow:auto;align-items:center;justify-content:center}
+      .khram-chronicle-overlay.active{display:flex}
+      .khram-chronicle-dialog{width:min(600px,100%);max-height:calc(100dvh - 24px);overflow:auto;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:18px;padding:18px;color:var(--text-main)}
+      .khram-chronicle-dialog h2{margin:0;color:var(--brand-color)}
+      .khram-chronicle-form{display:flex;flex-direction:column;gap:9px;margin:14px 0}
+      .khram-chronicle-form .input-field{width:100%;max-width:none}
+      .khram-chronicle-row{display:grid;grid-template-columns:60px minmax(0,1fr);gap:8px}
+      .khram-chronicle-list{display:flex;flex-direction:column;gap:9px}
+      .khram-chronicle-entry{display:flex;flex-direction:column;gap:6px;border-left:3px solid var(--brand-color);padding:10px 12px;background:var(--bg-main);border-radius:0 12px 12px 0}
+      .khram-chronicle-entry time,.khram-chronicle-entry small{font-size:11px;color:var(--text-muted)}
+      .khram-chronicle-entry p{margin:0;color:var(--text-muted);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+      .khram-chronicle-entry .khram-room-close{align-self:flex-end;width:auto;padding:0 10px}
+
 
 
 
@@ -584,6 +597,73 @@
     });
   }
 
+
+  function initChronicle() {
+    const header=document.getElementById('chat-header');
+    if(!header||document.getElementById('khram-chronicle-open'))return;
+    const button=make('button','btn-icon','📖');button.type='button';button.id='khram-chronicle-open';button.title='Летопись';button.hidden=true;
+    const boardButton=document.getElementById('khram-board-open');
+    if(boardButton)boardButton.insertAdjacentElement('afterend',button);else header.append(button);
+    const overlay=make('div','khram-chronicle-overlay');
+    const dialog=make('section','khram-chronicle-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+    const top=make('div','khram-atmosphere-top');top.append(make('h2','','Летопись чата'));
+    const close=make('button','khram-room-close','✕');close.type='button';close.setAttribute('aria-label','Закрыть');top.append(close);
+    dialog.append(top,make('p','khram-room-muted','Общая история важных событий, памятных дат и моментов.'));
+    const form=make('form','khram-chronicle-form');
+    const kind=make('select','input-field');
+    [['memory','Воспоминание'],['event','Событие'],['milestone','Важная дата']].forEach(([v,l])=>{const o=make('option','',l);o.value=v;kind.append(o);});
+    const emoji=make('input','input-field');emoji.maxLength=8;emoji.value='📖';
+    const title=make('input','input-field');title.maxLength=100;title.placeholder='Название события';title.required=true;
+    const detail=make('textarea','input-field');detail.rows=3;detail.maxLength=400;detail.placeholder='Описание (необязательно)';
+    const date=make('input','input-field');date.type='date';date.value=new Date().toISOString().slice(0,10);
+    const row=make('div','khram-chronicle-row');row.append(emoji,kind);
+    const dateLabel=make('label','khram-room-field');dateLabel.append(make('span','','Дата события'),date);
+    const submit=make('button','call-btn','Добавить в летопись');submit.type='submit';
+    const status=make('div','khram-room-status');const list=make('div','khram-chronicle-list');
+    form.append(row,title,detail,dateLabel,submit,status);dialog.append(form,list);overlay.append(dialog);document.body.append(overlay);
+    let activeChat=null;
+    function apiUrl(entryId){return '/api/chronicle/'+encodeURIComponent(activeChat.uid)+(entryId?'/'+encodeURIComponent(entryId):'')+'?isGroup='+String(activeChat.isGroup);}
+    async function load(){
+      if(!activeChat)return;
+      list.replaceChildren();status.textContent='Загружаем летопись…';
+      try{
+        const data=await request(apiUrl());
+        if(!data.entries.length){list.append(make('p','khram-room-muted','Здесь пока нет записей. Добавьте первое воспоминание.'));status.textContent='';return;}
+        data.entries.forEach(entry=>{
+          const card=make('article','khram-chronicle-entry');
+          const dateText=new Date(entry.eventDate).toLocaleDateString();
+          card.append(make('time','',dateText),make('strong','',entry.emoji+' '+entry.title));
+          if(entry.detail)card.append(make('p','',entry.detail));
+          card.append(make('small','',entry.creatorName||'Участник'));
+          if(entry.creatorUid===localStorage.getItem('khram_uid')){
+            const del=make('button','khram-room-close','Удалить');del.type='button';
+            del.addEventListener('click',async()=>{try{await request(apiUrl(entry.id),{method:'DELETE'});await load();}catch(error){status.textContent=error.message;}});
+            card.append(del);
+          }
+          list.append(card);
+        });
+        status.textContent=data.entries.length+'/200 записей';
+      }catch(error){status.textContent=error.message;}
+    }
+    button.addEventListener('click',async()=>{if(!activeChat)return;overlay.classList.add('active');await load();});
+    close.addEventListener('click',()=>overlay.classList.remove('active'));
+    overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.classList.remove('active');});
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();if(!activeChat)return;
+      submit.disabled=true;status.textContent='Добавляем запись…';
+      try{
+        await request(apiUrl(),{method:'POST',body:JSON.stringify({kind:kind.value,emoji:emoji.value,title:title.value,detail:detail.value,eventDate:date.value})});
+        title.value='';detail.value='';await load();
+      }catch(error){status.textContent=error.message;}
+      finally{submit.disabled=false;}
+    });
+    window.addEventListener('khram:chat-open',event=>{activeChat=event.detail||null;button.hidden=!activeChat||activeChat.uid==='bot-assistant';});
+    window.addEventListener('khram:chat-close',()=>{activeChat=null;button.hidden=true;overlay.classList.remove('active');});
+    if(window.khramSocket)window.khramSocket.on('chronicle-updated',data=>{
+      if(activeChat&&overlay.classList.contains('active')&&data&&data.chatId===activeChat.uid)load();
+    });
+  }
+
   function boot() {
     addStyles();
     initPersonalRoom();
@@ -591,6 +671,7 @@
     initVoicePrints();
     initTimeCapsules();
     initSharedBoard();
+    initChronicle();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
