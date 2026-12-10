@@ -1028,6 +1028,12 @@
         <div class="uid-box" id="my-uid">Загрузка...</div>
         <div id="khram-qr-panel" style="width:100%;max-width:320px;display:flex;flex-direction:column;align-items:center;gap:9px;margin-top:10px;">
           <button type="button" class="call-btn" id="khram-show-qr" style="width:100%;justify-content:center;">▦ Показать мой QR-код</button>
+          <button type="button" class="call-btn" id="khram-scan-qr" style="width:100%;justify-content:center;">📷 Сканировать QR-код друга</button>
+          <div id="khram-scan-panel" hidden style="width:100%;padding:10px;border:1px solid var(--border-color);border-radius:12px;gap:8px;flex-direction:column;">
+            <video id="khram-scan-video" playsinline muted style="width:100%;border-radius:8px;background:#000;"></video>
+            <button type="button" class="call-btn" id="khram-stop-scan" style="width:100%;justify-content:center;">Остановить камеру</button>
+            <div style="font-size:11px;color:var(--text-muted);">Если камера или распознавание QR недоступны, используй кнопку 🆔 вверху и введи UID вручную.</div>
+          </div>
           <div id="khram-qr-content" hidden style="width:100%;padding:14px;background:#fff;border-radius:12px;text-align:center;">
             <canvas id="khram-qr-canvas" style="max-width:100%;height:auto;"></canvas>
             <div style="color:#111827;font-size:12px;margin-top:8px;">Отсканируй, чтобы добавить меня в контакты</div>
@@ -1223,6 +1229,60 @@
           else { await navigator.clipboard.writeText(uid); status.textContent = 'Поделиться недоступно — UID скопирован.'; }
         } catch (error) { if (error.name !== 'AbortError') status.textContent = 'Не удалось открыть меню отправки.'; }
       });
+      const scanPanel = document.getElementById('khram-scan-panel');
+      const video = document.getElementById('khram-scan-video');
+      let scanStream = null;
+      let scanFrame = 0;
+      let scanActive = false;
+      async function stopQrScan() {
+        scanActive = false;
+        if (scanFrame) cancelAnimationFrame(scanFrame);
+        if (scanStream) scanStream.getTracks().forEach(track => track.stop());
+        scanStream = null;
+        video.srcObject = null;
+        scanPanel.hidden = true;
+        scanPanel.style.display = 'none';
+      }
+      document.getElementById('khram-stop-scan').addEventListener('click', stopQrScan);
+      document.getElementById('khram-scan-qr').addEventListener('click', async () => {
+        if (!('BarcodeDetector' in window) || !navigator.mediaDevices?.getUserMedia) {
+          status.textContent = 'Сканирование камерой не поддерживается этим браузером. Используй поиск 🆔 и вставь UID.';
+          return;
+        }
+        try {
+          const detector = new BarcodeDetector({ formats: ['qr_code'] });
+          scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+          video.srcObject = scanStream;
+          scanPanel.hidden = false;
+          scanPanel.style.display = 'flex';
+          await video.play();
+          scanActive = true;
+          status.textContent = 'Наведи камеру на QR-код пользователя…';
+          const scan = async () => {
+            if (!scanActive) return;
+            try {
+              const codes = await detector.detect(video);
+              const value = codes[0]?.rawValue?.trim() || '';
+              if (value) {
+                await stopQrScan();
+                if (/^user-[0-9a-f-]{36}$/i.test(value)) {
+                  status.textContent = 'QR распознан. Ищем пользователя…';
+                  window.khramSocket?.emit('find-user-by-uid', { uid: value });
+                } else {
+                  status.textContent = 'В QR-коде нет подходящего UID ХРАМа.';
+                }
+                return;
+              }
+            } catch {}
+            if (scanActive) scanFrame = requestAnimationFrame(scan);
+          };
+          scanFrame = requestAnimationFrame(scan);
+        } catch (error) {
+          await stopQrScan();
+          status.textContent = 'Не удалось включить камеру. Проверь разрешение браузера на использование камеры.';
+        }
+      });
+      window.addEventListener('pagehide', stopQrScan);
     })();
     document.getElementById('username-input').value = myProfile.username;
     document.getElementById('phone-input').value = myProfile.phone;
