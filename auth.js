@@ -22,13 +22,14 @@ function createAuth({ app, io }) {
     ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
     max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000
   }) : null;
-  const jwtSecret = process.env.KHRAM_SESSION_SECRET || process.env.AUTH_JWT_SECRET;
+  let jwtSecret = process.env.KHRAM_SESSION_SECRET || process.env.AUTH_JWT_SECRET || '';
+  let jwtSecretSource = Buffer.byteLength(jwtSecret) >= 32 ? 'environment' : 'pending';
   const ownerSetupCode = process.env.OWNER_SETUP_CODE || '';
   const testAccountCode = process.env.TEST_ACCOUNT_CODE || '';
-  const jwtReady = typeof jwtSecret === 'string' && Buffer.byteLength(jwtSecret) >= 32;
-  const passwordAuthEnabled = Boolean(pool && jwtReady);
-  const testLoginEnabled = Boolean(passwordAuthEnabled && testAccountCode.length >= 24);
-  const sessionAuthEnabled = passwordAuthEnabled;
+  let jwtReady = typeof jwtSecret === 'string' && Buffer.byteLength(jwtSecret) >= 32;
+  let passwordAuthEnabled = Boolean(pool && jwtReady);
+  let testLoginEnabled = Boolean(passwordAuthEnabled && testAccountCode.length >= 24);
+  let sessionAuthEnabled = passwordAuthEnabled;
   const requireAuth = process.env.REQUIRE_AUTH === 'true';
   const requestWindows = new Map();
 
@@ -37,7 +38,19 @@ function createAuth({ app, io }) {
       if (requireAuth) throw new Error('REQUIRE_AUTH включён, но DATABASE_URL не задан.');
       return;
     }
-    if (requireAuth && !jwtReady) throw new Error('Для обязательного входа задайте AUTH_JWT_SECRET длиной не менее 32 байт.');
+    if (!jwtReady) {
+      await pool.query('CREATE TABLE IF NOT EXISTS app_runtime_secrets (secret_name TEXT PRIMARY KEY, secret_value TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
+      const generatedSecret = crypto.randomBytes(48).toString('hex');
+      await pool.query("INSERT INTO app_runtime_secrets (secret_name, secret_value) VALUES ('auth_jwt_secret', $1) ON CONFLICT (secret_name) DO NOTHING", [generatedSecret]);
+      const secretResult = await pool.query("SELECT secret_value FROM app_runtime_secrets WHERE secret_name='auth_jwt_secret' LIMIT 1");
+      jwtSecret = secretResult.rows[0] && secretResult.rows[0].secret_value || '';
+      jwtSecretSource = 'database';
+      jwtReady = typeof jwtSecret === 'string' && Buffer.byteLength(jwtSecret) >= 32;
+      passwordAuthEnabled = Boolean(pool && jwtReady);
+      testLoginEnabled = Boolean(passwordAuthEnabled && testAccountCode.length >= 24);
+      sessionAuthEnabled = passwordAuthEnabled;
+    }
+    if (requireAuth && !jwtReady) throw new Error('Не удалось получить секрет авторизации из настроек или базы данных.');
     await pool.query(
       'CREATE TABLE IF NOT EXISTS users (' +
       'id BIGSERIAL PRIMARY KEY, uid TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, ' +
@@ -158,6 +171,7 @@ function createAuth({ app, io }) {
         jwtSecretPresent: typeof jwtSecret === 'string' && jwtSecret.length > 0,
         jwtSecretBytes: typeof jwtSecret === 'string' ? Buffer.byteLength(jwtSecret) : 0,
         jwtReady,
+        jwtSecretSource,
         jwtSecretPresentNow: typeof process.env.AUTH_JWT_SECRET === 'string' && process.env.AUTH_JWT_SECRET.length > 0,
         jwtSecretBytesNow: typeof process.env.AUTH_JWT_SECRET === 'string' ? Buffer.byteLength(process.env.AUTH_JWT_SECRET) : 0,
         sessionSecretPresent: typeof process.env.KHRAM_SESSION_SECRET === 'string' && process.env.KHRAM_SESSION_SECRET.length > 0,
@@ -342,6 +356,13 @@ function createAuth({ app, io }) {
       next();
     } catch { next(new Error('AUTH_UNAVAILABLE')); }
   });
-  return { initialize, authEnabled: passwordAuthEnabled, passwordAuthEnabled, sessionAuthEnabled, testLoginEnabled, pool, httpAuth, findContactsByPhones };
+  return {
+    initialize,
+    get authEnabled() { return passwordAuthEnabled; },
+    get passwordAuthEnabled() { return passwordAuthEnabled; },
+    get sessionAuthEnabled() { return sessionAuthEnabled; },
+    get testLoginEnabled() { return testLoginEnabled; },
+    pool, httpAuth, findContactsByPhones
+  };
 }
 module.exports = { createAuth, normalizePhone };
