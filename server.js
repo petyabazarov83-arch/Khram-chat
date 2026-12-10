@@ -7,6 +7,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { createAuth } = require('./auth');
 const { createLocalStorage } = require('./storage');
+const { normalizeRoom } = require('./roomData');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -126,7 +127,66 @@ app.get('/readyz', async (req, res) => {
     return res.status(503).json({ ok: false, database: 'unavailable' });
   }
 });
+
 const chatStore = auth.pool ? createChatStore(auth.pool, fileStorage) : null;
+
+// Personal room: authenticated owner controls the content and visibility.
+app.get('/api/room', auth.httpAuth, async (req, res) => {
+  try {
+    const result = await auth.pool.query(
+      'SELECT room_data, visibility FROM user_rooms WHERE user_uid=$1',
+      [req.authUser.uid]
+    );
+    const row = result.rows[0];
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      room: row ? { ...row.room_data, visibility: row.visibility } : normalizeRoom({})
+    });
+  } catch (error) {
+    console.error('Не удалось загрузить личную комнату:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить личную комнату.' });
+  }
+});
+
+app.put('/api/room', auth.httpAuth, async (req, res) => {
+  let room;
+  try {
+    room = normalizeRoom(req.body);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Некорректные данные комнаты.' });
+  }
+  try {
+    await auth.pool.query(
+      'INSERT INTO user_rooms (user_uid, room_data, visibility, updated_at) VALUES ($1,$2::jsonb,$3,NOW()) ' +
+      'ON CONFLICT (user_uid) DO UPDATE SET room_data=EXCLUDED.room_data, visibility=EXCLUDED.visibility, updated_at=NOW()',
+      [req.authUser.uid, JSON.stringify(room), room.visibility]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ room });
+  } catch (error) {
+    console.error('Не удалось сохранить личную комнату:', error.message);
+    res.status(500).json({ error: 'Не удалось сохранить личную комнату.' });
+  }
+});
+
+// Public room endpoint exposes only the owner's explicitly published room.
+app.get('/api/rooms/:uid', async (req, res) => {
+  const uid = String(req.params.uid || '');
+  if (!uid || uid.length > 100) return res.status(400).json({ error: 'Некорректный идентификатор.' });
+  try {
+    const result = await auth.pool.query(
+      "SELECT u.username, u.avatar, r.room_data, r.visibility FROM user_rooms r JOIN users u ON u.uid=r.user_uid WHERE r.user_uid=$1 AND r.visibility='public'",
+      [uid]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Эта комната не опубликована или не существует.' });
+    const row = result.rows[0];
+    res.set('Cache-Control', 'no-store');
+    res.json({ user: { username: row.username, avatar: row.avatar || '' }, room: { ...row.room_data, visibility: row.visibility } });
+  } catch (error) {
+    console.error('Не удалось открыть публичную комнату:', error.message);
+    res.status(500).json({ error: 'Не удалось открыть комнату.' });
+  }
+});
 
 const BOT_UID = 'bot-assistant';
 
