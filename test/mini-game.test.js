@@ -10,4 +10,5 @@ test('validates submitted answer index',()=>{
  assert.equal(normalizeAnswer({answerIndex:2}),2);
  assert.throws(()=>normalizeAnswer({answerIndex:4}),/вариантов/);
  assert.throws(()=>normalizeAnswer({answerIndex:'one'}),/вариантов/);
+ assert.throws(()=>normalizeAnswer(null),/вариантов/);
 });
