@@ -2651,7 +2651,8 @@
     let incomingOfferData = null;
     let rtcIceServers = [
       { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' }
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' }
     ];
     const pendingIceCandidates = {};
     const remoteStreams = {};
@@ -3200,7 +3201,7 @@
       pc.oniceconnectionstatechange = () => {
         console.info('WebRTC ICE', remoteUid, pc.iceConnectionState);
         if (pc.iceConnectionState === 'failed') {
-          document.getElementById('call-username').textContent = 'Сеть не пропускает прямое соединение. Нужен TURN-сервер.';
+          document.getElementById('call-username').textContent = 'Не удалось установить прямое соединение. Попробуйте другую сеть; TURN может понадобиться.';
         }
       };
       return pc;
