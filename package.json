@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check auth.js && node --check chatStore.js && node --check storage.js && node --check roomData.js && node --check chatAtmosphere.js && node --check voicePreferences.js && node --check timeCapsule.js && node --check boardItem.js && node --check public/features.js",
+    "check": "node --check server.js && node --check auth.js && node --check chatStore.js && node --check storage.js && node --check roomData.js && node --check chatAtmosphere.js && node --check voicePreferences.js && node --check timeCapsule.js && node --check boardItem.js && node --check chronicleEntry.js && node --check public/features.js",
     "test": "node --test"
   },
   "dependencies": {
