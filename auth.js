@@ -63,6 +63,8 @@ function createAuth({ app, io }) {
       + "CREATE TABLE IF NOT EXISTS user_rooms (user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE, room_data JSONB NOT NULL DEFAULT '{}'::jsonb, visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','public')), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
       + "CREATE TABLE IF NOT EXISTS user_chat_preferences (user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, chat_id TEXT NOT NULL, preferences JSONB NOT NULL DEFAULT '{}'::jsonb, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_uid,chat_id));"
       + "CREATE TABLE IF NOT EXISTS user_preferences (user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE, preferences JSONB NOT NULL DEFAULT '{}'::jsonb, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE TABLE IF NOT EXISTS time_capsules (id TEXT PRIMARY KEY, sender_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, target_uid TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, content TEXT NOT NULL, open_at TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','canceled')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE INDEX IF NOT EXISTS time_capsules_due ON time_capsules (open_at) WHERE status='pending';"
     );
   }
   function signToken(user) {
