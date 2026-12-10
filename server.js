@@ -1084,6 +1084,24 @@ io.on('connection', (socket) => {
     if (pending) {
       clearTimeout(pending.timer);
       pendingDirectCalls.delete(callId);
+      if (socket.authUser.uid === pending.targetUid) {
+        try {
+          const missed = await chatStore.saveMessage(pending.caller, {
+            id: 'call-log-' + require('crypto').randomUUID(),
+            targetUid: pending.targetUid,
+            isGroup: false,
+            type: 'call_event',
+            callStatus: 'missed',
+            callId,
+            content: 'Пропущенный звонок',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          });
+          io.to(pending.targetUid).emit('chat message', missed.message);
+          io.to(pending.caller.uid).emit('chat message', missed.message);
+        } catch (error) {
+          console.warn('Не удалось сохранить отклонённый звонок:', error.message);
+        }
+      }
     }
     io.to(String(data.targetUid)).emit('call-ended', { callId, fromUid: socket.authUser.uid });
   });
