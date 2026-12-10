@@ -61,6 +61,7 @@ function createAuth({ app, io }) {
       "CREATE INDEX IF NOT EXISTS messages_chat_created ON messages (chat_id,created_at);" +
       "CREATE TABLE IF NOT EXISTS hidden_chats (user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, chat_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_uid,chat_id));"
       + "CREATE TABLE IF NOT EXISTS user_rooms (user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE, room_data JSONB NOT NULL DEFAULT '{}'::jsonb, visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','public')), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+      + "CREATE TABLE IF NOT EXISTS user_chat_preferences (user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, chat_id TEXT NOT NULL, preferences JSONB NOT NULL DEFAULT '{}'::jsonb, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_uid,chat_id));"
     );
   }
   function signToken(user) {
