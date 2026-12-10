@@ -3425,10 +3425,17 @@
           });
           card.appendChild(closeButton);
         }
-        if (!video.dataset.expandBound) {
-          video.dataset.expandBound = '1';
-          video.addEventListener('dblclick', expandVideo);
-          video.addEventListener('click', () => {
+        if (!card.dataset.expandBound) {
+          card.dataset.expandBound = '1';
+          // На iPhone касание самого <video> может перехватываться Safari
+          // как команда управления воспроизведением. Переносим жест на карточку,
+          // чтобы разворачивание не ставило входящий поток на паузу.
+          video.style.pointerEvents = 'none';
+          card.addEventListener('dblclick', event => {
+            if (!event.target.closest('.khram-video-close')) expandVideo();
+          });
+          card.addEventListener('click', event => {
+            if (event.target.closest('.khram-video-close')) return;
             if (window.matchMedia('(max-width: 767px)').matches) expandVideo();
           });
         }
