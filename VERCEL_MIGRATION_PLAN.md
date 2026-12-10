@@ -2,7 +2,7 @@
 
 ## Status
 
-This document is a migration plan, not a completed deployment. Work belongs only on `migration/vercel-staging`. Do not merge into `main`, change the current website, or create production resources until staging tests pass and the owner explicitly approves the final cutover.
+This document is a migration plan, not a completed deployment. Vercel is intended only as a temporary test/staging environment, not the final production host. The messenger itself is intended to remain free for everyone, without advertising or paid features. Work belongs only on `migration/vercel-staging`. Do not merge into `main`, change the current website, point a production domain at Vercel, or create production resources. No paid plan, add-on, or metered billing may be enabled.
 
 ## Findings in the current application
 
@@ -62,7 +62,7 @@ These assumptions cannot simply be carried over to a serverless deployment.
 
 ## Cost and account guardrails
 
-- Vercel Hobby is limited by its terms to personal/non-commercial use. Confirm the project's intended use before choosing Hobby.
+- Vercel is for temporary testing only. Vercel Hobby is limited by its terms to personal/non-commercial use; keep the staging project within those terms.
 - Keep paid usage, paid plans, add-ons, and automatic billing disabled unless the account owner explicitly approves them.
 - Never commit secrets. Set secrets only in the deployment provider's environment-variable settings; never ask the user to paste them into chat.
 - Do not run database or upload backups as part of this migration without explicit approval, because they contain user data.
