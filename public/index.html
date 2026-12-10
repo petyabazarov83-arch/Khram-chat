@@ -1163,7 +1163,14 @@
 
   <script src="/socket.io/socket.io.js"></script>
   <script>
-    const socket = io({ auth: { token: localStorage.getItem('khram_token') || '' } });
+    const socket = io({
+      transports: ['websocket'],
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 500,
+      reconnectionDelayMax: 5000,
+      auth: { token: localStorage.getItem('khram_token') || '' }
+    });
     window.khramSocket = socket;
     socket.on('connect_error', (error) => {
       if (error && ['AUTH_REQUIRED', 'AUTH_NOT_CONFIGURED'].includes(error.message)) location.replace('/login.html');
