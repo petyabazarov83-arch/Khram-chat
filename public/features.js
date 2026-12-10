@@ -236,6 +236,16 @@
       .khram-atmosphere-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:16px 0}
       .khram-atmosphere-choice{display:flex;align-items:center;gap:10px;min-height:58px;padding:10px;border:1px solid var(--border-color);border-radius:12px;background:var(--bg-main);color:var(--text-main);text-align:left}
       .khram-atmosphere-choice span{font-size:22px}.khram-atmosphere-choice.active{border-color:var(--brand-color);box-shadow:inset 0 0 0 1px var(--brand-color)}
+      .khram-voice-settings{width:100%;max-width:320px;padding:16px;border:1px solid var(--border-color);border-radius:14px;background:var(--bg-panel);display:flex;flex-direction:column;gap:9px}
+      .khram-voice-settings h3,.khram-voice-settings p{margin:0}
+      .khram-voice-settings .input-field{max-width:none;width:100%}
+      .khram-voice-wave{height:24px;display:flex;align-items:center;justify-content:center;gap:3px;padding:2px 6px;min-width:70px}
+      .khram-voice-wave i{display:block;width:3px;height:var(--h,10px);border-radius:4px;background:var(--brand-color);opacity:.8}
+      .khram-voice-wave i:nth-child(3n){--h:16px}.khram-voice-wave i:nth-child(4n){--h:7px}.khram-voice-wave i:nth-child(5n){--h:20px}
+      .khram-voice-bars-style .khram-voice-wave i{width:4px;border-radius:1px}
+      .khram-voice-dots-style .khram-voice-wave i{width:5px;height:5px;border-radius:50%;--h:5px}
+      .khram-voice-wave-style .khram-voice-wave i{width:3px;border-radius:50%}
+
       #messages.khram-atmosphere-ocean{background-color:#082f49;background-image:linear-gradient(145deg,rgba(8,47,73,.94),rgba(22,78,99,.92))}
       #messages.khram-atmosphere-aurora{background-color:#172554;background-image:radial-gradient(ellipse at 20% 0%,rgba(45,212,191,.12),transparent 55%),linear-gradient(145deg,#172554,#312e81)}
       #messages.khram-atmosphere-sunset{background-color:#431407;background-image:linear-gradient(145deg,rgba(67,20,7,.96),rgba(124,45,18,.9))}
@@ -336,10 +346,70 @@
     window.addEventListener('khram:chat-close', () => { activeChatId = null; overlay.classList.remove('active'); });
   }
 
+
+  function initVoicePrints() {
+    const settings = document.querySelector('#settings-page .profile-card');
+    const messages = document.getElementById('messages');
+    if (!settings || !messages || document.getElementById('khram-voice-style')) return;
+
+    const card = make('section', 'khram-voice-settings');
+    card.append(make('h3', '', '🎙 Голосовые отпечатки'));
+    card.append(make('p', 'khram-room-muted', 'Выбери внешний вид волны у голосовых сообщений. Это только оформление — звук и качество записи не меняются.'));
+    const select = make('select', 'input-field');
+    select.id = 'khram-voice-style';
+    [['wave','Мягкая волна'],['bars','Столбики'],['dots','Точки']].forEach(([value,label])=>{
+      const option=make('option','',label);option.value=value;select.append(option);
+    });
+    const status=make('div','khram-room-status');
+    card.append(select,status);
+    settings.append(card);
+
+    function decorate(root) {
+      root.querySelectorAll('.audio-player-wrapper').forEach(wrapper=>{
+        let wave=wrapper.querySelector('.khram-voice-wave');
+        if(!wave){
+          wave=make('div','khram-voice-wave');
+          for(let i=0;i<17;i++) wave.append(make('i',''));
+          const audio=wrapper.querySelector('audio');
+          if(audio) wrapper.insertBefore(wave,audio);
+          else wrapper.append(wave);
+        }
+        wrapper.classList.remove('khram-voice-wave-style','khram-voice-bars-style','khram-voice-dots-style');
+        wrapper.classList.add('khram-voice-'+(localStorage.getItem('khram_voice_style')||'wave')+'-style');
+      });
+    }
+    const observer=new MutationObserver(records=>{
+      for(const record of records) record.addedNodes.forEach(node=>{
+        if(node.nodeType===1){ if(node.matches('.audio-player-wrapper')) decorate(node.parentElement||node); else decorate(node); }
+      });
+    });
+    observer.observe(messages,{childList:true,subtree:true});
+    decorate(document);
+
+    async function saveStyle(value) {
+      select.disabled=true;status.textContent='Сохраняем настройку…';
+      try{
+        const data=await request('/api/preferences',{method:'PUT',body:JSON.stringify({voiceStyle:value})});
+        localStorage.setItem('khram_voice_style',data.preferences.voiceStyle);
+        decorate(document);
+        status.textContent='Стиль голосовых сообщений сохранён в аккаунте.';
+      }catch(error){status.textContent=error.message;}
+      finally{select.disabled=false;}
+    }
+    select.addEventListener('change',()=>{localStorage.setItem('khram_voice_style',select.value);decorate(document);saveStyle(select.value);});
+    request('/api/preferences').then(data=>{
+      const value=['wave','bars','dots'].includes(data.preferences?.voiceStyle)?data.preferences.voiceStyle:'wave';
+      select.value=value;localStorage.setItem('khram_voice_style',value);decorate(document);status.textContent='Настройка загружена.';
+    }).catch(error=>{
+      select.value=localStorage.getItem('khram_voice_style')||'wave';decorate(document);status.textContent=error.message;
+    });
+  }
+
   function boot() {
     addStyles();
     initPersonalRoom();
     initChatAtmosphere();
+    initVoicePrints();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
