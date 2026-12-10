@@ -301,6 +301,22 @@
       .khram-translate-consent{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.45;color:var(--text-muted);margin:12px 0}
       .khram-translate-consent input{margin-top:2px;flex:0 0 auto}
       .khram-translate-output{white-space:pre-wrap;overflow-wrap:anywhere;min-height:64px;padding:12px;border:1px solid var(--border-color);border-radius:12px;background:var(--bg-main);margin-top:10px;line-height:1.5}
+      .khram-game-overlay{display:none;position:fixed;inset:0;z-index:3700;background:rgba(0,0,0,.82);padding:12px;overflow:auto;align-items:center;justify-content:center}
+      .khram-game-overlay.active{display:flex}
+      .khram-game-dialog{width:min(560px,100%);max-height:calc(100dvh - 24px);overflow:auto;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:18px;padding:18px;color:var(--text-main)}
+      .khram-game-dialog h2{margin:0;color:var(--brand-color)}
+      .khram-game-question{font-size:18px;line-height:1.4;margin:16px 0}
+      .khram-game-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+      .khram-game-option{padding:12px;border:1px solid var(--border-color);border-radius:12px;background:var(--bg-main);color:var(--text-main);text-align:left;min-height:52px}
+      .khram-game-option:disabled{opacity:.8}
+      .khram-game-option.selected{border-color:var(--brand-color)}
+      .khram-game-option.correct{border-color:#22c55e;background:rgba(34,197,94,.12)}
+      .khram-game-scoreboard{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--border-color);margin-top:16px;padding-top:12px;font-size:13px}
+      .khram-game-scoreboard p{margin:0}
+      .khram-game-result{padding:10px;border-radius:10px;background:rgba(34,197,94,.1);color:var(--text-main)}
+      .khram-game-refresh,.khram-game-finish{border:1px solid var(--border-color);background:transparent;color:var(--text-main);padding:10px 14px;border-radius:12px;margin-top:10px}
+      @media(max-width:480px){.khram-game-options{grid-template-columns:1fr}}
+
 
 
 
@@ -821,6 +837,93 @@
     decorate(messages);
   }
 
+
+  function initMiniWorlds() {
+    const header=document.getElementById('chat-header');
+    if(!header||document.getElementById('khram-game-open'))return;
+    const button=make('button','btn-icon','🎮');button.type='button';button.id='khram-game-open';button.title='Мини-миры';button.hidden=true;
+    const chronicleButton=document.getElementById('khram-chronicle-open');
+    if(chronicleButton)chronicleButton.insertAdjacentElement('afterend',button);else header.append(button);
+    const overlay=make('div','khram-game-overlay');
+    const dialog=make('section','khram-game-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+    const top=make('div','khram-atmosphere-top');top.append(make('h2','','Мини-мир: Викторина'));
+    const close=make('button','khram-room-close','✕');close.type='button';close.setAttribute('aria-label','Закрыть');top.append(close);
+    dialog.append(top,make('p','khram-room-muted','Короткая викторина прямо в чате. Каждый участник отвечает один раз, очки считаются автоматически.'));
+    const status=make('div','khram-room-status');const content=make('div','khram-game-content');
+    const start=make('button','call-btn','🚀 Запустить викторину');start.type='button';
+    const refresh=make('button','khram-game-refresh','Обновить');refresh.type='button';
+    dialog.append(status,content,start,refresh);overlay.append(dialog);document.body.append(overlay);
+    let activeChat=null;
+    function url(){return '/api/games/'+encodeURIComponent(activeChat.uid)+'?isGroup='+String(activeChat.isGroup);}
+    function actionUrl(gameId,action){return '/api/games/'+encodeURIComponent(activeChat.uid)+'/'+encodeURIComponent(gameId)+'/'+action+'?isGroup='+String(activeChat.isGroup);}
+    function render(game){
+      content.replaceChildren();
+      if(!game){
+        content.append(make('p','khram-room-muted','Сейчас в этом чате нет активной викторины.'));
+        start.hidden=false;start.textContent='🚀 Запустить викторину';return;
+      }
+      const question=make('h3','khram-game-question',game.question);content.append(question);
+      const options=make('div','khram-game-options');
+      game.options.forEach((option,index)=>{
+        const choice=make('button','khram-game-option',String.fromCharCode(65+index)+'. '+option);
+        choice.type='button';
+        if(game.status==='finished'&&index===game.correctIndex)choice.classList.add('correct');
+        if(game.myAnswer===index)choice.classList.add('selected');
+        choice.disabled=game.status!=='active'||game.myAnswer!==null;
+        choice.addEventListener('click',async()=>{
+          choice.disabled=true;status.textContent='Отправляем ответ…';
+          try{
+            const result=await request(actionUrl(game.id,'answer'),{method:'POST',body:JSON.stringify({answerIndex:index})});
+            status.textContent=result.correct?'Верно! Отличный ответ.':'Не совсем, попробуй в следующей игре.';
+            await load();
+          }catch(error){status.textContent=error.message;choice.disabled=false;}
+        });
+        options.append(choice);
+      });
+      content.append(options);
+      const scoreboard=make('div','khram-game-scoreboard');
+      scoreboard.append(make('strong','','Результаты'));
+      if(game.scores.length){
+        game.scores.forEach(item=>scoreboard.append(make('div','',item.name+': '+item.score+' очк.')));
+      }else scoreboard.append(make('p','khram-room-muted','Пока никто не набрал очки.'));
+      content.append(scoreboard);
+      if(game.status==='finished'){
+        const answer=game.options[game.correctIndex]||'';
+        content.append(make('p','khram-game-result','Правильный ответ: '+answer));
+        start.hidden=false;start.textContent='🔄 Следующий вопрос';
+      }else{
+        content.append(make('p','khram-room-muted','Ответили: '+game.answerCount+'. Ожидаем остальных участников.'));
+        start.hidden=true;
+        if(game.hostUid===localStorage.getItem('khram_uid')){
+          const finish=make('button','khram-game-finish','Завершить раунд');finish.type='button';
+          finish.addEventListener('click',async()=>{try{await request(actionUrl(game.id,'finish'),{method:'POST',body:'{}'});await load();}catch(error){status.textContent=error.message;}});
+          content.append(finish);
+        }
+      }
+    }
+    async function load(){
+      if(!activeChat)return;
+      status.textContent='Загружаем игру…';start.disabled=true;
+      try{const data=await request(url());render(data.game);status.textContent='';}
+      catch(error){status.textContent=error.message;content.replaceChildren();start.hidden=false;}
+      finally{start.disabled=false;}
+    }
+    button.addEventListener('click',async()=>{if(!activeChat)return;overlay.classList.add('active');await load();});
+    start.addEventListener('click',async()=>{
+      if(!activeChat)return;start.disabled=true;status.textContent='Запускаем викторину…';
+      try{await request(url(),{method:'POST',body:'{}'});await load();}
+      catch(error){status.textContent=error.message;start.disabled=false;}
+    });
+    refresh.addEventListener('click',load);
+    close.addEventListener('click',()=>overlay.classList.remove('active'));
+    overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.classList.remove('active');});
+    window.addEventListener('khram:chat-open',event=>{activeChat=event.detail||null;button.hidden=!activeChat||activeChat.uid==='bot-assistant';});
+    window.addEventListener('khram:chat-close',()=>{activeChat=null;button.hidden=true;overlay.classList.remove('active');});
+    if(window.khramSocket)window.khramSocket.on('game-updated',data=>{
+      if(activeChat&&overlay.classList.contains('active')&&data&&data.chatId===activeChat.uid)load();
+    });
+  }
+
   function boot() {
     addStyles();
     initPersonalRoom();
@@ -831,6 +934,7 @@
     initChronicle();
     initConstellation();
     initTranslation();
+    initMiniWorlds();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
