@@ -964,6 +964,7 @@
       if(!panel.contains(event.target)&&event.target!==trigger)panel.classList.remove('active');
     });
     document.addEventListener('keydown',event=>{if(event.key==='Escape')panel.classList.remove('active');});
+    window.addEventListener('khram:chat-close',()=>panel.classList.remove('active'));
   }
 
   function boot() {
