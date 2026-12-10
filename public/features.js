@@ -245,6 +245,17 @@
       .khram-voice-bars-style .khram-voice-wave i{width:4px;border-radius:1px}
       .khram-voice-dots-style .khram-voice-wave i{width:5px;height:5px;border-radius:50%;--h:5px}
       .khram-voice-wave-style .khram-voice-wave i{width:3px;border-radius:50%}
+      .khram-capsule-overlay{display:none;position:fixed;inset:0;z-index:3200;background:rgba(0,0,0,.8);padding:12px;overflow:auto;align-items:center;justify-content:center}
+      .khram-capsule-overlay.active{display:flex}
+      .khram-capsule-dialog{width:min(560px,100%);max-height:calc(100dvh - 24px);overflow:auto;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:18px;padding:18px;color:var(--text-main)}
+      .khram-capsule-dialog h2{margin:0;color:var(--brand-color)}
+      .khram-capsule-form{display:flex;flex-direction:column;gap:12px;margin-top:14px}
+      .khram-capsule-form .input-field{width:100%;max-width:none}
+      .khram-capsule-pending{display:flex;flex-direction:column;gap:8px}
+      .khram-capsule-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;border:1px solid var(--border-color);border-radius:12px;padding:10px}
+      .khram-capsule-row p{margin:5px 0 0;font-size:13px;color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere}
+      .khram-capsule-row .khram-room-close{width:auto;padding:0 10px;flex:0 0 auto}
+
 
       #messages.khram-atmosphere-ocean{background-color:#082f49;background-image:linear-gradient(145deg,rgba(8,47,73,.94),rgba(22,78,99,.92))}
       #messages.khram-atmosphere-aurora{background-color:#172554;background-image:radial-gradient(ellipse at 20% 0%,rgba(45,212,191,.12),transparent 55%),linear-gradient(145deg,#172554,#312e81)}
@@ -405,11 +416,99 @@
     });
   }
 
+
+  function initTimeCapsules() {
+    const header = document.getElementById('chat-header');
+    if (!header || document.getElementById('khram-capsule-open')) return;
+    const button = make('button', 'btn-icon', '🕰');
+    button.type = 'button'; button.id = 'khram-capsule-open';
+    button.title = 'Послание во времени'; button.hidden = true;
+    const atmosphereButton = document.getElementById('khram-atmosphere-open');
+    if (atmosphereButton) atmosphereButton.insertAdjacentElement('afterend', button);
+    else header.append(button);
+
+    const overlay = make('div', 'khram-capsule-overlay');
+    const dialog = make('section', 'khram-capsule-dialog');
+    dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+    const top=make('div','khram-atmosphere-top');top.append(make('h2','','Послание во времени'));
+    const close=make('button','khram-room-close','✕');close.type='button';close.setAttribute('aria-label','Закрыть');top.append(close);
+    dialog.append(top,make('p','khram-room-muted','Напиши сообщение сейчас — оно появится в выбранном чате в назначенное время.'));
+    const form=make('form','khram-capsule-form');
+    const text=make('textarea','input-field');text.rows=4;text.maxLength=2000;text.placeholder='Текст послания…';
+    const date=make('input','input-field');date.type='datetime-local';
+    const dateLabel=make('label','khram-room-field');dateLabel.append(make('span','','Когда открыть'),date);
+    const textLabel=make('label','khram-room-field');textLabel.append(make('span','','Текст'),text);
+    const submit=make('button','call-btn','Запланировать');submit.type='submit';
+    const status=make('div','khram-room-status');status.setAttribute('role','status');
+    const pendingTitle=make('h3','','Ожидают открытия');
+    const pending=make('div','khram-capsule-pending');
+    form.append(textLabel,dateLabel,submit,status,pendingTitle,pending);
+    dialog.append(form);overlay.append(dialog);document.body.append(overlay);
+
+    let activeChat=null;
+    function setDefaultDate(){
+      const d=new Date(Date.now()+60*60*1000);
+      const local=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+      date.value=local;
+      const min=new Date(Date.now()+2*60*1000);
+      date.min=new Date(min.getTime()-min.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    }
+    function prettyDate(value){return new Date(value).toLocaleString([], {dateStyle:'medium',timeStyle:'short'});}
+    async function loadPending(){
+      if(!activeChat)return;
+      pending.replaceChildren();
+      try{
+        const data=await request('/api/capsules?targetUid='+encodeURIComponent(activeChat.uid)+'&isGroup='+String(activeChat.isGroup));
+        if(!data.capsules.length){pending.append(make('p','khram-room-muted','Пока нет запланированных посланий.'));return;}
+        data.capsules.forEach(item=>{
+          const row=make('div','khram-capsule-row');
+          const info=make('div','');
+          info.append(make('strong','',prettyDate(item.open_at)));
+          info.append(make('p','',item.content));
+          const cancel=make('button','khram-room-close','Отменить');cancel.type='button';
+          cancel.addEventListener('click',async()=>{
+            cancel.disabled=true;
+            try{await request('/api/capsules/'+encodeURIComponent(item.id),{method:'DELETE'});await loadPending();}
+            catch(error){status.textContent=error.message;cancel.disabled=false;}
+          });
+          row.append(info,cancel);pending.append(row);
+        });
+      }catch(error){pending.append(make('p','khram-room-muted',error.message));}
+    }
+    button.addEventListener('click',async()=>{
+      if(!activeChat)return;
+      overlay.classList.add('active');setDefaultDate();status.textContent='';await loadPending();
+    });
+    close.addEventListener('click',()=>overlay.classList.remove('active'));
+    overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.classList.remove('active');});
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      if(!activeChat)return;
+      submit.disabled=true;status.textContent='Запланируем послание…';
+      try{
+        const openAt=new Date(date.value);
+        const result=await request('/api/capsules',{method:'POST',body:JSON.stringify({
+          targetUid:activeChat.uid,isGroup:activeChat.isGroup,content:text.value,openAt:openAt.toISOString()
+        })});
+        text.value='';
+        status.textContent='Готово! Послание появится в чате '+prettyDate(result.capsule.openAt)+'.';
+        await loadPending();
+      }catch(error){status.textContent=error.message;}
+      finally{submit.disabled=false;}
+    });
+    window.addEventListener('khram:chat-open',event=>{
+      activeChat=event.detail||null;
+      button.hidden=!activeChat||activeChat.uid==='bot-assistant';
+    });
+    window.addEventListener('khram:chat-close',()=>{activeChat=null;button.hidden=true;overlay.classList.remove('active');});
+  }
+
   function boot() {
     addStyles();
     initPersonalRoom();
     initChatAtmosphere();
     initVoicePrints();
+    initTimeCapsules();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
