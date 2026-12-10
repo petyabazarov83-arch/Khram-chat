@@ -291,6 +291,17 @@
       .khram-constellation-map g[role=button]:focus circle{stroke:#fff;stroke-width:3}
       .khram-constellation-legend{font-size:12px;color:var(--text-muted);line-height:1.5;margin:10px 0}
       .khram-constellation-refresh{width:100%;justify-content:center}
+      .khram-translate-button{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:4px 8px;border:1px solid var(--border-color);border-radius:10px;background:transparent;color:var(--text-muted);font-size:11px;cursor:pointer}
+      .khram-translate-overlay{display:none;position:fixed;inset:0;z-index:3600;background:rgba(0,0,0,.82);padding:12px;overflow:auto;align-items:center;justify-content:center}
+      .khram-translate-overlay.active{display:flex}
+      .khram-translate-dialog{width:min(520px,100%);max-height:calc(100dvh - 24px);overflow:auto;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:18px;padding:18px;color:var(--text-main)}
+      .khram-translate-dialog h2{margin:0;color:var(--brand-color)}
+      .khram-translate-selectors{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+      .khram-translate-selectors .input-field{max-width:none;width:100%}
+      .khram-translate-consent{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.45;color:var(--text-muted);margin:12px 0}
+      .khram-translate-consent input{margin-top:2px;flex:0 0 auto}
+      .khram-translate-output{white-space:pre-wrap;overflow-wrap:anywhere;min-height:64px;padding:12px;border:1px solid var(--border-color);border-radius:12px;background:var(--bg-main);margin-top:10px;line-height:1.5}
+
 
 
 
@@ -743,6 +754,73 @@
     if(window.khramSocket)window.khramSocket.on('online-users-list',list=>{online=new Set(Array.isArray(list)?list:[]);if(overlay.classList.contains('active'))render();});
   }
 
+
+  function initTranslation() {
+    const messages=document.getElementById('messages');
+    if(!messages)return;
+    const languages=[['ru','Русский'],['en','English'],['nl','Nederlands'],['de','Deutsch'],['fr','Français'],['es','Español'],['uk','Українська'],['tr','Türkçe'],['it','Italiano'],['pl','Polski']];
+    const overlay=make('div','khram-translate-overlay');
+    const dialog=make('section','khram-translate-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+    const top=make('div','khram-atmosphere-top');top.append(make('h2','','Перевод сообщения'));
+    const close=make('button','khram-room-close','✕');close.type='button';close.setAttribute('aria-label','Закрыть');top.append(close);
+    dialog.append(top,make('p','khram-room-muted','Перевод выполняется внешним сервисом MyMemory. Выбранный текст будет передан этому сервису. Не отправляй на перевод пароли, личные данные или конфиденциальные сообщения.'));
+    const source=make('select','input-field');const target=make('select','input-field');
+    languages.forEach(([value,label])=>{const a=make('option','',label);a.value=value;source.append(a);const b=make('option','',label);b.value=value;target.append(b);});
+    source.value='ru';target.value=localStorage.getItem('khram_translate_target')||'en';
+    const selectors=make('div','khram-translate-selectors');selectors.append(source,target);
+    const consentLabel=make('label','khram-translate-consent');
+    const consent=make('input','');consent.type='checkbox';
+    consentLabel.append(consent,make('span','','Я согласен отправить этот текст внешнему сервису для перевода.'));
+    const run=make('button','call-btn','Перевести');run.type='button';run.disabled=true;
+    const output=make('div','khram-translate-output','Здесь появится перевод.');
+    const status=make('div','khram-room-status');
+    dialog.append(selectors,consentLabel,run,status,output);overlay.append(dialog);document.body.append(overlay);
+    let selectedText='';
+    consent.addEventListener('change',()=>{run.disabled=!consent.checked;});
+    close.addEventListener('click',()=>overlay.classList.remove('active'));
+    overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.classList.remove('active');});
+    run.addEventListener('click',async()=>{
+      if(!consent.checked||!selectedText)return;
+      if(selectedText.length>500){status.textContent='Для перевода выдели более короткое сообщение (до 500 символов).';return;}
+      if(source.value===target.value){status.textContent='Выбери другой язык перевода.';return;}
+      run.disabled=true;status.textContent='Переводим…';output.textContent='';
+      try{
+        const params=new URLSearchParams({q:selectedText,langpair:source.value+'|'+target.value});
+        const response=await fetch('https://api.mymemory.translated.net/get?'+params.toString(),{headers:{Accept:'application/json'}});
+        if(!response.ok)throw new Error('Сервис перевода временно недоступен.');
+        const data=await response.json();
+        const translated=data&&data.responseData&&data.responseData.translatedText;
+        if(!translated||Number(data.responseStatus)!==200)throw new Error(data.responseDetails||'Не удалось перевести это сообщение.');
+        output.textContent=translated;
+        status.textContent='Перевод предоставлен MyMemory.';
+        localStorage.setItem('khram_translate_target',target.value);
+      }catch(error){status.textContent=error.message||'Ошибка перевода.';}
+      finally{run.disabled=!consent.checked;}
+    });
+    function openFor(text){
+      selectedText=String(text||'').trim();
+      output.textContent='Здесь появится перевод.';status.textContent='';
+      consent.checked=false;run.disabled=true;
+      overlay.classList.add('active');
+    }
+    function decorate(root){
+      root.querySelectorAll('.msg-text-content').forEach(content=>{
+        if(content.dataset.khramTranslateBound)return;
+        content.dataset.khramTranslateBound='1';
+        const button=make('button','khram-translate-button','🌐 Перевести');
+        button.type='button';button.addEventListener('click',()=>openFor(content.textContent));
+        content.insertAdjacentElement('afterend',button);
+      });
+    }
+    const observer=new MutationObserver(records=>{
+      records.forEach(record=>record.addedNodes.forEach(node=>{
+        if(node.nodeType===1)decorate(node.matches('.msg-text-content')?node.parentElement||node:node);
+      }));
+    });
+    observer.observe(messages,{childList:true,subtree:true});
+    decorate(messages);
+  }
+
   function boot() {
     addStyles();
     initPersonalRoom();
@@ -752,6 +830,7 @@
     initSharedBoard();
     initChronicle();
     initConstellation();
+    initTranslation();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
