@@ -562,24 +562,28 @@ app.put('/api/preferences', auth.httpAuth, async (req, res) => {
 });
 
 app.get('/api/chat-preferences/:chatId', auth.httpAuth, async (req, res) => {
-  const chatId = String(req.params.chatId || '');
-  if (!chatId || chatId.length > 120) return res.status(400).json({ error: 'Некорректный идентификатор чата.' });
+  const targetUid = String(req.params.chatId || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  if (!targetUid || targetUid.length > 180) return res.status(400).json({ error: 'Некорректный идентификатор чата.' });
   try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) return res.status(403).json({ error: 'Нет доступа к оформлению этого чата.' });
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
     const result = await auth.pool.query(
-      'SELECT preferences FROM user_chat_preferences WHERE user_uid=$1 AND chat_id=$2',
-      [req.authUser.uid, chatId]
+      'SELECT preferences FROM shared_chat_preferences WHERE chat_id=$1 AND is_group=$2',
+      [chatId, isGroup]
     );
     res.set('Cache-Control', 'no-store');
     res.json({ preferences: result.rows[0]?.preferences || { atmosphere: 'classic' } });
   } catch (error) {
-    console.error('Не удалось загрузить атмосферу чата:', error.message);
+    console.error('Не удалось загрузить общую атмосферу чата:', error.message);
     res.status(500).json({ error: 'Не удалось загрузить оформление чата.' });
   }
 });
 
 app.put('/api/chat-preferences/:chatId', auth.httpAuth, async (req, res) => {
-  const chatId = String(req.params.chatId || '');
-  if (!chatId || chatId.length > 120) return res.status(400).json({ error: 'Некорректный идентификатор чата.' });
+  const targetUid = String(req.params.chatId || '');
+  const isGroup = String(req.query.isGroup || '') === 'true';
+  if (!targetUid || targetUid.length > 180) return res.status(400).json({ error: 'Некорректный идентификатор чата.' });
   let preferences;
   try {
     preferences = normalizeChatAtmosphere(req.body);
@@ -587,15 +591,22 @@ app.put('/api/chat-preferences/:chatId', auth.httpAuth, async (req, res) => {
     return res.status(400).json({ error: error.message || 'Некорректные настройки оформления.' });
   }
   try {
+    if (!(await canAccessFeatureChat(req.authUser.uid, targetUid, isGroup))) return res.status(403).json({ error: 'Нет доступа к оформлению этого чата.' });
+    const chatId = isGroup ? targetUid : [req.authUser.uid, targetUid].sort().join('_');
     await auth.pool.query(
-      'INSERT INTO user_chat_preferences (user_uid,chat_id,preferences,updated_at) VALUES ($1,$2,$3::jsonb,NOW()) ' +
-      'ON CONFLICT (user_uid,chat_id) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=NOW()',
-      [req.authUser.uid, chatId, JSON.stringify(preferences)]
+      'INSERT INTO shared_chat_preferences (chat_id,is_group,preferences,updated_at) VALUES ($1,$2,$3::jsonb,NOW()) ' +
+      'ON CONFLICT (chat_id,is_group) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=NOW()',
+      [chatId, isGroup, JSON.stringify(preferences)]
     );
+    if (isGroup) io.to(targetUid).emit('chat-atmosphere-updated', { chatId: targetUid, isGroup: true, preferences });
+    else {
+      io.to(req.authUser.uid).emit('chat-atmosphere-updated', { chatId: targetUid, isGroup: false, preferences });
+      io.to(targetUid).emit('chat-atmosphere-updated', { chatId: req.authUser.uid, isGroup: false, preferences });
+    }
     res.set('Cache-Control', 'no-store');
     res.json({ preferences });
   } catch (error) {
-    console.error('Не удалось сохранить атмосферу чата:', error.message);
+    console.error('Не удалось сохранить общую атмосферу чата:', error.message);
     res.status(500).json({ error: 'Не удалось сохранить оформление чата.' });
   }
 });
