@@ -1284,6 +1284,20 @@
           <button id="play-ringtone-btn" class="call-btn" style="flex:1; justify-content:center;">▶ Прослушать</button>
           <button id="reset-ringtone-btn" class="call-btn danger" style="flex:1; justify-content:center;">Сбросить</button>
         </div>
+        <div id="creator-tools-panel" style="width:100%;max-width:360px;margin-top:18px;padding:14px;border:1px solid var(--border-color);border-radius:12px;display:flex;flex-direction:column;gap:8px;">
+          <h3 style="margin:0;">🛡 Создатель и безопасность</h3>
+          <div id="creator-claim-area" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:12px;color:var(--text-muted);">Чтобы назначить себя создателем, сначала настрой OWNER_SETUP_CODE в переменных окружения Render. Код не отправляй никому.</div>
+            <input id="creator-setup-code" class="input-field" type="password" autocomplete="off" placeholder="Код создателя из Render">
+            <button type="button" class="call-btn" id="creator-claim-btn">Подтвердить аккаунт создателя</button>
+          </div>
+          <div id="creator-admin-area" hidden style="display:flex;flex-direction:column;gap:8px;">
+            <strong>Панель модерации</strong>
+            <button type="button" class="call-btn" id="creator-refresh-reports">Обновить жалобы</button>
+            <div id="creator-reports-status" style="font-size:12px;color:var(--text-muted);">Жалобы пока не загружены.</div>
+            <div id="creator-reports-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1300,6 +1314,7 @@
         </div>
         <div style="display:flex; gap:6px;">
           <button class="btn-icon" id="group-settings-btn" title="Настройки группы" style="display:none;">⚙️</button>
+          <button class="btn-icon" id="user-safety-btn" title="Заблокировать или пожаловаться" style="display:none;">⚑</button>
           <button class="btn-icon" id="join-group-call-btn" title="Присоединиться к групповому звонку" style="display:none;">📞</button>
           <button class="btn-icon" id="bg-settings-btn" title="Фон чата">🖼️</button>
           <button class="btn-icon" id="delete-chat-btn" title="Удалить чат" style="color: #ef4444;">🗑</button>
@@ -1341,6 +1356,30 @@
       <div class="search-actions">
         <button type="button" class="call-btn danger" id="contact-search-cancel">Отмена</button>
         <button type="button" class="call-btn" id="contact-search-submit">Найти</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="user-safety-modal" class="modal">
+    <div class="modal-content" style="background:var(--bg-panel);padding:18px;border:1px solid var(--border-color);border-radius:14px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <h3 style="margin:0;">🛡 Безопасность</h3>
+        <button type="button" class="btn-icon" id="user-safety-close">✕</button>
+      </div>
+      <div id="user-safety-target" style="font-size:13px;color:var(--text-muted);"></div>
+      <div id="user-safety-state" style="font-size:12px;color:var(--text-muted);"></div>
+      <button type="button" class="call-btn danger" id="user-block-toggle">Заблокировать пользователя</button>
+      <div style="border-top:1px solid var(--border-color);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+        <strong>Отправить жалобу создателю</strong>
+        <select id="user-report-category" class="input-field">
+          <option value="spam">Спам или реклама</option>
+          <option value="harassment">Оскорбления или травля</option>
+          <option value="impersonation">Выдаёт себя за другого</option>
+          <option value="inappropriate">Неподходящий контент</option>
+          <option value="other">Другая причина</option>
+        </select>
+        <textarea id="user-report-details" class="input-field" rows="3" maxlength="2000" placeholder="Опиши ситуацию (необязательно)"></textarea>
+        <button type="button" class="call-btn" id="user-report-submit">Отправить жалобу</button>
       </div>
     </div>
   </div>
