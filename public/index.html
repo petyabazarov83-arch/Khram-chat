@@ -148,6 +148,14 @@
     .msg-reaction.active { border-color:var(--brand-color); background:rgba(245,158,11,.16); }
     .msg-reaction-picker { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
     .msg-reaction-picker button { border:0; background:transparent; padding:3px 5px; font-size:16px; cursor:pointer; }
+    #gif-catalog-modal { padding:12px; }
+    .gif-catalog-card { width:min(760px,100%); max-height:min(86dvh,820px); display:flex; flex-direction:column; gap:12px; padding:16px; background:var(--bg-panel); border:1px solid var(--border-color); border-radius:16px; overflow:hidden; }
+    .gif-catalog-results { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; overflow:auto; min-height:180px; }
+    .gif-catalog-item { min-width:0; border:1px solid var(--border-color); border-radius:10px; background:var(--bg-main); padding:4px; cursor:pointer; }
+    .gif-catalog-item img { width:100%; height:112px; object-fit:cover; border-radius:7px; display:block; }
+    .gif-catalog-status { color:var(--text-muted); font-size:13px; min-height:20px; }
+    @media(max-width:480px) { .gif-catalog-card { padding:11px; } .gif-catalog-results { grid-template-columns:repeat(2,minmax(0,1fr)); } .gif-catalog-item img { height:105px; } }
+
 
 
     .chat-media-img {
@@ -1351,7 +1359,7 @@
           <button class="btn-icon" id="record-audio-btn" title="Голосовое сообщение">🎤</button>
           <span id="audio-timer" class="rec-timer">00:00</span>
           <button class="btn-icon" id="record-circle-btn" title="Видеокружочек">⭕</button>
-          <button class="btn-icon" id="send-gif-btn" title="Отправить GIF">GIF</button>
+          <button class="btn-icon" id="send-gif-btn" title="Открыть каталог GIF">GIF</button>
           <input id="gif-input" type="file" accept="image/gif,.gif" hidden />
           <input id="input" autocomplete="off" placeholder="Сообщение..." />
           <button class="btn-icon btn-send" id="send-btn">➔</button>
@@ -1371,6 +1379,22 @@
         <button type="button" class="call-btn danger" id="contact-search-cancel">Отмена</button>
         <button type="button" class="call-btn" id="contact-search-submit">Найти</button>
       </div>
+    </div>
+  </div>
+
+  <div id="gif-catalog-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="gif-catalog-title">
+    <div class="gif-catalog-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <h3 id="gif-catalog-title" style="margin:0;">GIF-каталог</h3>
+        <button type="button" class="btn-icon" id="gif-catalog-close" aria-label="Закрыть каталог">✕</button>
+      </div>
+      <form id="gif-catalog-search" style="display:flex;gap:8px;">
+        <input id="gif-catalog-query" class="input-field" maxlength="50" placeholder="Найти GIF..." autocomplete="off" style="min-width:0;flex:1;">
+        <button type="submit" class="call-btn">Найти</button>
+      </form>
+      <div id="gif-catalog-status" class="gif-catalog-status" role="status" aria-live="polite">Загружаем популярные GIF…</div>
+      <div id="gif-catalog-results" class="gif-catalog-results"></div>
+      <div style="font-size:11px;color:var(--text-muted);text-align:center;">Powered by GIPHY · Рейтинг G</div>
     </div>
   </div>
 
@@ -3263,6 +3287,122 @@
       }
       return result;
     }
+
+
+    const gifCatalogModal = document.getElementById('gif-catalog-modal');
+    const gifCatalogResults = document.getElementById('gif-catalog-results');
+    const gifCatalogStatus = document.getElementById('gif-catalog-status');
+    let gifCatalogApiKey = '';
+    let gifCatalogRequest = 0;
+
+    function closeGifCatalog() {
+      gifCatalogModal.classList.remove('active');
+    }
+
+    async function loadGifCatalog(query = '') {
+      const requestId = ++gifCatalogRequest;
+      gifCatalogStatus.textContent = 'Ищем GIF…';
+      gifCatalogResults.replaceChildren();
+      try {
+        if (!gifCatalogApiKey) {
+          const configResponse = await fetch('/api/gif/config', {
+            headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') },
+            cache: 'no-store'
+          });
+          const config = await configResponse.json().catch(() => ({}));
+          if (!configResponse.ok) throw new Error(config.error || 'Не удалось проверить каталог GIF.');
+          gifCatalogApiKey = typeof config.apiKey === 'string' ? config.apiKey : '';
+        }
+        if (!gifCatalogApiKey) {
+          gifCatalogStatus.textContent = 'Каталог пока не подключён. Для запуска создателю нужно настроить GIPHY API в параметрах сервера.';
+          return;
+        }
+        const endpoint = query
+          ? 'https://api.giphy.com/v1/gifs/search'
+          : 'https://api.giphy.com/v1/gifs/trending';
+        const params = new URLSearchParams({
+          api_key: gifCatalogApiKey,
+          rating: 'g',
+          lang: 'ru',
+          limit: '18',
+          ...(query ? { q: query } : {})
+        });
+        const response = await fetch(endpoint + '?' + params.toString());
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error('Сервис GIF временно недоступен.');
+        if (requestId !== gifCatalogRequest) return;
+        const items = Array.isArray(data.data) ? data.data : [];
+        if (!items.length) {
+          gifCatalogStatus.textContent = 'Ничего не найдено. Попробуй другой запрос.';
+          return;
+        }
+        gifCatalogStatus.textContent = query ? 'Выбери GIF для отправки.' : 'Популярные GIF. Выбери понравившуюся.';
+        for (const item of items) {
+          const preview = item && item.images && item.images.fixed_width_small;
+          const original = item && item.images && item.images.original;
+          const previewUrl = preview && preview.url;
+          const gifUrl = original && original.url;
+          if (typeof previewUrl !== 'string' || typeof gifUrl !== 'string' ||
+              !/^https:\/\/media\d*\.giphy\.com\//i.test(previewUrl) ||
+              !/^https:\/\/media\d*\.giphy\.com\//i.test(gifUrl)) continue;
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'gif-catalog-item';
+          button.title = 'Отправить GIF';
+          const image = document.createElement('img');
+          image.src = previewUrl;
+          image.alt = 'GIF';
+          image.loading = 'lazy';
+          button.appendChild(image);
+          button.addEventListener('click', () => sendCatalogGif(gifUrl, item.id, query));
+          gifCatalogResults.appendChild(button);
+        }
+        if (!gifCatalogResults.children.length) gifCatalogStatus.textContent = 'Не удалось отобразить GIF из ответа сервиса.';
+      } catch (error) {
+        if (requestId === gifCatalogRequest) gifCatalogStatus.textContent = error.message || 'Не удалось загрузить каталог GIF.';
+      }
+    }
+
+    async function sendCatalogGif(gifUrl, gifId, query) {
+      if (!currentChatUid) {
+        gifCatalogStatus.textContent = 'Сначала открой чат.';
+        return;
+      }
+      const targetUid = currentChatUid;
+      const targetIsGroup = isCurrentGroup;
+      const now = new Date();
+      const msg = {
+        id: 'giphy-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        senderUid: myProfile.uid, senderName: myProfile.username, targetUid, isGroup: targetIsGroup,
+        type: 'file', content: gifUrl, fileName: 'giphy-' + String(gifId || 'gif') + '.gif',
+        fileType: 'image/gif', fileSize: 0, gifProvider: 'GIPHY',
+        timestamp: now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0')
+      };
+      try {
+        saveMessageToHistory(targetUid, msg);
+        if (currentChatUid === targetUid) appendMessageToUI(msg);
+        socket.emit('chat message', msg);
+        closeGifCatalog();
+      } catch (error) {
+        gifCatalogStatus.textContent = 'Не удалось отправить GIF: ' + (error.message || error);
+      }
+    }
+
+    document.getElementById('send-gif-btn').addEventListener('click', () => {
+      if (!currentChatUid) return alert('Сначала открой чат.');
+      gifCatalogModal.classList.add('active');
+      loadGifCatalog('');
+    });
+    document.getElementById('gif-catalog-close').addEventListener('click', closeGifCatalog);
+    gifCatalogModal.addEventListener('click', event => {
+      if (event.target === gifCatalogModal) closeGifCatalog();
+    });
+    document.getElementById('gif-catalog-search').addEventListener('submit', event => {
+      event.preventDefault();
+      const query = document.getElementById('gif-catalog-query').value.trim();
+      if (query) loadGifCatalog(query);
+      else loadGifCatalog('');
+    });
 
     document.getElementById('send-gif-btn').addEventListener('click', () => {
       if (!currentChatUid) return alert('Сначала откройте чат.');
