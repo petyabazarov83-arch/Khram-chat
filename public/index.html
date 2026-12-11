@@ -1294,6 +1294,14 @@
             <div id="creator-reports-status" style="font-size:12px;color:var(--text-muted);">Жалобы пока не загружены.</div>
             <div id="creator-reports-list" style="display:flex;flex-direction:column;gap:8px;"></div>
           </div>
+          <div id="creator-helpers-area" hidden style="display:none;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--border-color);">
+            <strong>🤝 Помощники создателя</strong>
+            <div style="font-size:12px;color:var(--text-muted);">Помощники могут просматривать жалобы и менять их статус. Они не могут назначать других помощников или отключать аккаунты.</div>
+            <input id="creator-helper-uid" type="text" maxlength="180" placeholder="UID пользователя" autocomplete="off">
+            <button type="button" class="call-btn" id="creator-add-helper">Назначить помощником</button>
+            <div id="creator-helpers-status" role="status" style="font-size:12px;color:var(--text-muted);"></div>
+            <div id="creator-helpers-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
 
         </div>
       </div>
@@ -1755,21 +1763,26 @@
 
     const creatorToolsPanel = document.getElementById('creator-tools-panel');
     const creatorAdminArea = document.getElementById('creator-admin-area');
+    const creatorHelpersArea = document.getElementById('creator-helpers-area');
     async function updateCreatorPanelVisibility() {
       try {
-        const response = await fetch('/api/auth/me', {
+        const response = await fetch('/api/moderation/access', {
           headers: { Authorization: 'Bearer ' + safetyToken() },
           cache: 'no-store'
         });
-        if (!response.ok) throw new Error('Не удалось проверить роль аккаунта.');
-        const data = await response.json();
-        myProfile.role = data.user && data.user.role === 'owner' ? 'owner' : 'user';
+        if (!response.ok) throw new Error('Не удалось проверить права аккаунта.');
+        const access = await response.json();
+        myProfile.role = access.role || 'user';
         localStorage.setItem('khram_role', myProfile.role);
-        const owner = myProfile.role === 'owner';
-        creatorToolsPanel.hidden = !owner;
-        creatorToolsPanel.style.display = owner ? 'flex' : 'none';
-        creatorAdminArea.hidden = !owner;
-        creatorAdminArea.style.display = owner ? 'flex' : 'none';
+        const staff = access.canViewReports === true;
+        const owner = access.role === 'owner';
+        creatorToolsPanel.hidden = !staff;
+        creatorToolsPanel.style.display = staff ? 'flex' : 'none';
+        creatorAdminArea.hidden = !staff;
+        creatorAdminArea.style.display = staff ? 'flex' : 'none';
+        creatorHelpersArea.hidden = !owner;
+        creatorHelpersArea.style.display = owner ? 'flex' : 'none';
+        if (owner) loadCreatorHelpers();
       } catch {
         creatorToolsPanel.hidden = true;
         creatorToolsPanel.style.display = 'none';
@@ -1844,20 +1857,24 @@
               loadCreatorReports();
             } catch (error) { alert(error.message); }
           });
-          const disableButton = document.createElement('button');
-          disableButton.type = 'button';
-          disableButton.className = 'call-btn danger';
-          disableButton.textContent = 'Отключить аккаунт';
-          disableButton.disabled = report.target_uid === myProfile.uid;
-          disableButton.addEventListener('click', async () => {
-            if (!confirm('Отключить аккаунт ' + report.target_name + '? Пользователь потеряет доступ, профиль будет обезличен, а войти снова он не сможет.')) return;
-            try {
-              await moderationRequest('/api/owner/users/' + encodeURIComponent(report.target_uid) + '/disable', { method: 'POST', body: '{}' });
-              alert('Аккаунт отключён.');
-              loadCreatorReports();
-            } catch (error) { alert(error.message); }
-          });
-          actions.append(statusButton, disableButton);
+          if (myProfile.role === 'owner') {
+            const disableButton = document.createElement('button');
+            disableButton.type = 'button';
+            disableButton.className = 'call-btn danger';
+            disableButton.textContent = 'Отключить аккаунт';
+            disableButton.disabled = report.target_uid === myProfile.uid;
+            disableButton.addEventListener('click', async () => {
+              if (!confirm('Отключить аккаунт ' + report.target_name + '? Пользователь потеряет доступ, профиль будет обезличен, а войти снова он не сможет.')) return;
+              try {
+                await moderationRequest('/api/owner/users/' + encodeURIComponent(report.target_uid) + '/disable', { method: 'POST', body: '{}' });
+                alert('Аккаунт отключён.');
+                loadCreatorReports();
+              } catch (error) { alert(error.message); }
+            });
+            actions.append(statusButton, disableButton);
+          } else {
+            actions.append(statusButton);
+          }
           card.append(title, people, details);
           if (attachmentLink) card.append(attachmentLink);
           card.append(state, actions);
@@ -1866,6 +1883,58 @@
       } catch (error) { status.textContent = error.message || 'Не удалось загрузить жалобы.'; }
     }
     document.getElementById('creator-refresh-reports').addEventListener('click', loadCreatorReports);
+
+    async function loadCreatorHelpers() {
+      const status = document.getElementById('creator-helpers-status');
+      const list = document.getElementById('creator-helpers-list');
+      status.textContent = 'Загружаем список…';
+      list.replaceChildren();
+      try {
+        const result = await moderationRequest('/api/owner/helpers');
+        if (!result.helpers.length) { status.textContent = 'Помощников пока нет.'; return; }
+        status.textContent = 'Назначено помощников: ' + result.helpers.length;
+        for (const helper of result.helpers) {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px;border:1px solid var(--border-color);border-radius:8px;';
+          const info = document.createElement('div');
+          info.style.cssText = 'min-width:0;overflow-wrap:anywhere;';
+          const name = document.createElement('strong');
+          name.textContent = helper.username || 'Пользователь';
+          const uid = document.createElement('div');
+          uid.style.cssText = 'font-size:11px;color:var(--text-muted);';
+          uid.textContent = helper.user_uid;
+          info.append(name, uid);
+          const revoke = document.createElement('button');
+          revoke.type = 'button';
+          revoke.className = 'call-btn danger';
+          revoke.textContent = 'Снять';
+          revoke.addEventListener('click', async () => {
+            if (!confirm('Снять права помощника у ' + (helper.username || helper.user_uid) + '?')) return;
+            revoke.disabled = true;
+            try { await moderationRequest('/api/owner/helpers/' + encodeURIComponent(helper.user_uid), { method: 'DELETE' }); await loadCreatorHelpers(); }
+            catch (error) { alert(error.message); revoke.disabled = false; }
+          });
+          row.append(info, revoke);
+          list.append(row);
+        }
+      } catch (error) { status.textContent = error.message || 'Не удалось загрузить помощников.'; }
+    }
+    document.getElementById('creator-add-helper').addEventListener('click', async () => {
+      const input = document.getElementById('creator-helper-uid');
+      const button = document.getElementById('creator-add-helper');
+      const uid = input.value.trim();
+      if (!uid) { alert('Сначала введи UID пользователя.'); return; }
+      button.disabled = true;
+      try {
+        await moderationRequest('/api/owner/helpers', { method: 'POST', body: JSON.stringify({ uid }) });
+        input.value = '';
+        document.getElementById('creator-helpers-status').textContent = 'Помощник назначен.';
+        await loadCreatorHelpers();
+      } catch (error) { alert(error.message); }
+      finally { button.disabled = false; }
+    });
+
+
 
     document.getElementById('my-uid').textContent = myProfile.uid;
     (() => {
