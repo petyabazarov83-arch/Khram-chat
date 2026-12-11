@@ -44,6 +44,34 @@ function createChatStore(pool, objectStorage = null) {
     return { chatId, message: payload };
   }
 
+  async function toggleMessageReaction(actor, data) {
+    if (!actor || !data || !data.msgId || typeof data.emoji !== 'string') return null;
+    const allowed = ['👍','❤️','😂','😮','😢','🔥'];
+    if (!allowed.includes(data.emoji)) throw new Error('Недопустимая реакция.');
+    const found = await pool.query('SELECT id,chat_id,sender_uid,target_uid,is_group,payload FROM messages WHERE id=$1', [String(data.msgId)]);
+    if (!found.rowCount) throw new Error('Сообщение не найдено.');
+    const row = found.rows[0];
+    if (row.is_group) {
+      const membership = await pool.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [row.chat_id, actor.uid]);
+      if (!membership.rowCount) throw new Error('Нет доступа к этому сообщению.');
+    } else if (row.sender_uid !== actor.uid && row.target_uid !== actor.uid) {
+      throw new Error('Нет доступа к этому сообщению.');
+    }
+    const payload = row.payload && typeof row.payload === 'object' ? row.payload : {};
+    const reactions = Array.isArray(payload.reactions) ? payload.reactions : [];
+    let reaction = reactions.find(item => item && item.emoji === data.emoji);
+    if (!reaction) { reaction = { emoji: data.emoji, users: [] }; reactions.push(reaction); }
+    const users = Array.isArray(reaction.users) ? reaction.users.filter(uid => typeof uid === 'string') : [];
+    const index = users.indexOf(actor.uid);
+    if (index >= 0) users.splice(index, 1); else users.push(actor.uid);
+    reaction.users = users;
+    const normalized = reactions.filter(item => item && Array.isArray(item.users) && item.users.length)
+      .map(item => ({ emoji: item.emoji, users: [...new Set(item.users)].slice(0, 500) }));
+    payload.reactions = normalized;
+    await pool.query('UPDATE messages SET payload=$1::jsonb WHERE id=$2 AND chat_id=$3', [JSON.stringify(payload), row.id, row.chat_id]);
+    return { chatId: row.chat_id, isGroup: row.is_group, targetUid: row.target_uid, senderUid: row.sender_uid, msgId: row.id, reactions: normalized };
+  }
+
   async function updateMessageStatus(actor, data, status) {
     if (!actor || !data || !data.msgId || !data.targetUid || !['delivered', 'read'].includes(status)) return null;
     if (data.isGroup) return null;
@@ -273,6 +301,6 @@ function createChatStore(pool, objectStorage = null) {
     await pool.query('INSERT INTO hidden_chats (user_uid,chat_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [actor.uid, directChatId(actor.uid, otherUid)]);
   }
 
-  return { saveMessage, updateMessageStatus, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, getGroupDetails, addGroupMembers, removeGroupMember, setGroupAdmin, updateGroup, deleteGroup, hideDirectChat, canSignalTarget, getContacts, addContacts, removeContact };
+  return { saveMessage, toggleMessageReaction, updateMessageStatus, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, getGroupDetails, addGroupMembers, removeGroupMember, setGroupAdmin, updateGroup, deleteGroup, hideDirectChat, canSignalTarget, getContacts, addContacts, removeContact };
 }
 module.exports = { createChatStore };
