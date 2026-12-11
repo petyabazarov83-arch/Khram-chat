@@ -204,6 +204,19 @@ function requireOwner(req, res, next) {
   next();
 }
 
+async function requireReportStaff(req, res, next) {
+  if (req.authUser && req.authUser.role === 'owner') { req.reportStaffRole = 'owner'; return next(); }
+  try {
+    const result = await auth.pool.query('SELECT 1 FROM owner_helpers WHERE user_uid=$1 AND active=true', [req.authUser.uid]);
+    if (!result.rowCount) return res.status(403).json({ error: 'Доступ только для создателя и назначенных помощников.' });
+    req.reportStaffRole = 'helper';
+    next();
+  } catch (error) {
+    console.error('Не удалось проверить права помощника:', error.message);
+    res.status(500).json({ error: 'Не удалось проверить права доступа.' });
+  }
+}
+
 app.get('/api/owner/bootstrap-status', auth.httpAuth, async (req, res) => {
   try {
     const owner = await auth.pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1");
@@ -395,7 +408,67 @@ app.post('/api/moderation/report', auth.httpAuth, async (req, res) => {
   }
 });
 
-app.get('/api/owner/reports', auth.httpAuth, requireOwner, async (req, res) => {
+app.get('/api/moderation/access', auth.httpAuth, async (req, res) => {
+  try {
+    if (req.authUser.role === 'owner') return res.json({ role: 'owner', canViewReports: true, canManageReports: true, canManageHelpers: true, canDisableUsers: true });
+    const helper = await auth.pool.query('SELECT 1 FROM owner_helpers WHERE user_uid=$1 AND active=true', [req.authUser.uid]);
+    if (!helper.rowCount) return res.json({ role: 'user', canViewReports: false, canManageReports: false, canManageHelpers: false, canDisableUsers: false });
+    res.json({ role: 'helper', canViewReports: true, canManageReports: true, canManageHelpers: false, canDisableUsers: false });
+  } catch (error) {
+    console.error('Не удалось проверить права модерации:', error.message);
+    res.status(500).json({ error: 'Не удалось проверить права доступа.' });
+  }
+});
+
+app.get('/api/owner/helpers', auth.httpAuth, requireOwner, async (req, res) => {
+  try {
+    const result = await auth.pool.query(
+      'SELECT h.user_uid,h.created_at,h.active,u.username FROM owner_helpers h JOIN users u ON u.uid=h.user_uid WHERE h.active=true ORDER BY h.created_at DESC'
+    );
+    res.json({ helpers: result.rows });
+  } catch (error) {
+    console.error('Не удалось загрузить помощников:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить помощников.' });
+  }
+});
+
+app.post('/api/owner/helpers', auth.httpAuth, requireOwner, async (req, res) => {
+  const targetUid = String(req.body && req.body.uid || '').trim();
+  if (!targetUid || targetUid.length > 180 || targetUid === req.authUser.uid) return res.status(400).json({ error: 'Укажи UID другого пользователя.' });
+  try {
+    const target = await auth.pool.query("SELECT uid,role,is_active FROM users WHERE uid=$1", [targetUid]);
+    if (!target.rowCount || !target.rows[0].is_active) return res.status(404).json({ error: 'Активный пользователь с таким UID не найден.' });
+    if (target.rows[0].role === 'owner') return res.status(400).json({ error: 'Создателя нельзя назначить помощником.' });
+    await auth.pool.query(
+      'INSERT INTO owner_helpers (user_uid,assigned_by,active,created_at,revoked_at) VALUES ($1,$2,true,NOW(),NULL) ON CONFLICT (user_uid) DO UPDATE SET assigned_by=EXCLUDED.assigned_by,active=true,created_at=NOW(),revoked_at=NULL',
+      [targetUid, req.authUser.uid]
+    );
+    await auth.pool.query("INSERT INTO auth_audit (actor_uid,action,target_uid,details) VALUES ($1,'helper_assigned',$2,'{}'::jsonb)", [req.authUser.uid,targetUid]);
+    res.json({ assigned: true, uid: targetUid });
+  } catch (error) {
+    console.error('Не удалось назначить помощника:', error.message);
+    res.status(500).json({ error: 'Не удалось назначить помощника.' });
+  }
+});
+
+app.delete('/api/owner/helpers/:uid', auth.httpAuth, requireOwner, async (req, res) => {
+  const targetUid = String(req.params.uid || '');
+  if (!targetUid || targetUid === req.authUser.uid) return res.status(400).json({ error: 'Некорректный UID помощника.' });
+  try {
+    const result = await auth.pool.query(
+      'UPDATE owner_helpers SET active=false,revoked_at=NOW() WHERE user_uid=$1 AND active=true RETURNING user_uid',
+      [targetUid]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Активный помощник не найден.' });
+    await auth.pool.query("INSERT INTO auth_audit (actor_uid,action,target_uid,details) VALUES ($1,'helper_revoked',$2,'{}'::jsonb)", [req.authUser.uid,targetUid]);
+    res.json({ revoked: true, uid: targetUid });
+  } catch (error) {
+    console.error('Не удалось снять помощника:', error.message);
+    res.status(500).json({ error: 'Не удалось снять помощника.' });
+  }
+});
+
+app.get('/api/owner/reports', auth.httpAuth, requireReportStaff, async (req, res) => {
   try {
     const result = await auth.pool.query(
       "SELECT r.id,r.category,r.details,r.status,r.created_at,r.reporter_uid,reporter.username AS reporter_name,r.target_uid,target.username AS target_name,r.attachment_storage_key,r.attachment_name FROM user_reports r JOIN users reporter ON reporter.uid=r.reporter_uid JOIN users target ON target.uid=r.target_uid ORDER BY CASE r.status WHEN 'new' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,r.created_at DESC LIMIT 200"
@@ -411,7 +484,7 @@ app.get('/api/owner/reports', auth.httpAuth, requireOwner, async (req, res) => {
   }
 });
 
-app.patch('/api/owner/reports/:id', auth.httpAuth, requireOwner, async (req, res) => {
+app.patch('/api/owner/reports/:id', auth.httpAuth, requireReportStaff, async (req, res) => {
   const status = String(req.body && req.body.status || '');
   if (!['reviewing','resolved','dismissed'].includes(status)) return res.status(400).json({ error: 'Некорректный статус жалобы.' });
   try {
@@ -420,6 +493,7 @@ app.patch('/api/owner/reports/:id', auth.httpAuth, requireOwner, async (req, res
       [status,req.authUser.uid,req.params.id]
     );
     if (!result.rowCount) return res.status(404).json({ error: 'Жалоба не найдена.' });
+    await auth.pool.query('INSERT INTO auth_audit (actor_uid,action,target_uid,details) VALUES ($1,$2,$3,$4::jsonb)', [req.authUser.uid, 'report_status_changed', null, JSON.stringify({ reportId: Number(req.params.id), status, staffRole: req.reportStaffRole })]);
     res.json({ report: result.rows[0] });
   } catch (error) {
     console.error('Не удалось обновить жалобу:', error.message);
