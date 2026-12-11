@@ -277,7 +277,10 @@ app.post('/api/moderation/block', auth.httpAuth, async (req, res) => {
 
 app.delete('/api/moderation/block/:uid', auth.httpAuth, async (req, res) => {
   try {
-    await auth.pool.query('DELETE FROM user_blocks WHERE blocker_uid=$1 AND blocked_uid=$2', [req.authUser.uid,String(req.params.uid || '')]);
+    const targetUid = String(req.params.uid || '');
+    await auth.pool.query('DELETE FROM user_blocks WHERE blocker_uid=$1 AND blocked_uid=$2', [req.authUser.uid,targetUid]);
+    io.to(targetUid).emit('user-unblocked', { otherUid: req.authUser.uid });
+    io.to(req.authUser.uid).emit('user-unblocked', { otherUid: targetUid });
     res.json({ blocked: false });
   } catch (error) {
     console.error('Не удалось снять блокировку:', error.message);
