@@ -24,7 +24,7 @@ function createAuth({ app, io }) {
   }) : null;
   let jwtSecret = process.env.KHRAM_SESSION_SECRET || process.env.AUTH_JWT_SECRET || '';
   let jwtSecretSource = Buffer.byteLength(jwtSecret) >= 32 ? 'environment' : 'pending';
-  const ownerSetupCode = process.env.OWNER_SETUP_CODE || '';
+  const getOwnerSetupCode = () => String(process.env.OWNER_SETUP_CODE || '').trim();
   const testAccountCode = process.env.TEST_ACCOUNT_CODE || '';
   let jwtReady = typeof jwtSecret === 'string' && Buffer.byteLength(jwtSecret) >= 32;
   let passwordAuthEnabled = Boolean(pool && jwtReady);
@@ -187,7 +187,10 @@ function createAuth({ app, io }) {
         jwtSecretBytesNow: typeof process.env.AUTH_JWT_SECRET === 'string' ? Buffer.byteLength(process.env.AUTH_JWT_SECRET) : 0,
         sessionSecretPresent: typeof process.env.KHRAM_SESSION_SECRET === 'string' && process.env.KHRAM_SESSION_SECRET.length > 0,
         sessionSecretBytes: typeof process.env.KHRAM_SESSION_SECRET === 'string' ? Buffer.byteLength(process.env.KHRAM_SESSION_SECRET) : 0,
-        jwtRelatedEnvKeys: Object.keys(process.env).filter(key => key.toUpperCase().includes('JWT'))
+        jwtRelatedEnvKeys: Object.keys(process.env).filter(key => key.toUpperCase().includes('JWT')),
+        ownerSetupCodePresent: getOwnerSetupCode().length > 0,
+        ownerSetupCodeBytes: Buffer.byteLength(getOwnerSetupCode()),
+        ownerSetupCodeReady: Buffer.byteLength(getOwnerSetupCode()) >= 32
       }
     });
   });
@@ -208,7 +211,8 @@ function createAuth({ app, io }) {
     if (!allowRequest('register:' + req.ip, 8, 3600000)) return res.status(429).json({ error: 'Слишком много попыток регистрации. Попробуйте позже.' });
     try {
       let role = 'user';
-      if (ownerSetupCode.length >= 32 && safeEqual(suppliedOwnerCode, ownerSetupCode)) {
+      const ownerSetupCode = getOwnerSetupCode();
+      if (Buffer.byteLength(ownerSetupCode) >= 32 && safeEqual(suppliedOwnerCode.trim(), ownerSetupCode)) {
         const owner = await pool.query("SELECT uid FROM users WHERE role='owner' LIMIT 1");
         if (owner.rowCount) return res.status(409).json({ error: 'Аккаунт владельца уже создан. Код создателя больше не действует.' });
         role = 'owner';
@@ -390,7 +394,7 @@ function createAuth({ app, io }) {
     get passwordAuthEnabled() { return passwordAuthEnabled; },
     get sessionAuthEnabled() { return sessionAuthEnabled; },
     get testLoginEnabled() { return testLoginEnabled; },
-    pool, httpAuth, findContactsByPhones, findUserByUid
+    pool, httpAuth, findContactsByPhones, findUserByUid, getOwnerSetupCode
   };
 }
 module.exports = { createAuth, normalizePhone };
