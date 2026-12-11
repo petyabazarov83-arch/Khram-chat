@@ -4181,7 +4181,10 @@
     async function flushIceCandidates(remoteUid, pc) {
       const queued = pendingIceCandidates[remoteUid] || [];
       pendingIceCandidates[remoteUid] = [];
-      for (const candidate of queued) {
+      for (const item of queued) {
+        const candidate = item && item.candidate ? item.candidate : item;
+        const candidateCallId = item && item.candidate ? item.callId : null;
+        if (candidateCallId && activeDirectCallId && candidateCallId !== activeDirectCallId) continue;
         try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); }
         catch (error) { console.warn('Не удалось применить ICE-кандидат:', error); }
       }
@@ -4441,10 +4444,11 @@
 
     socket.on('ice-candidate', async data => {
       if (!data?.fromUid || !data.candidate) return;
+      if (data.callId && activeDirectCallId && data.callId !== activeDirectCallId) return;
       const pc = peerConnections[data.fromUid];
       if (!pc || !pc.remoteDescription) {
         pendingIceCandidates[data.fromUid] = pendingIceCandidates[data.fromUid] || [];
-        pendingIceCandidates[data.fromUid].push(data.candidate);
+        pendingIceCandidates[data.fromUid].push({ candidate: data.candidate, callId: data.callId || null });
         return;
       }
       try {
@@ -4529,6 +4533,7 @@
         if (event.candidate) {
           socket.timeout(8000).emit('ice-candidate', {
             targetUid: remoteUid,
+            callId: activeDirectCallId || activeGroupCallId || null,
             isGroup: isCurrentGroup,
             candidate: event.candidate
           }, (timeoutError, result) => {
