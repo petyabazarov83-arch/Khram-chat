@@ -228,6 +228,7 @@ app.post('/api/owner/claim', auth.httpAuth, async (req, res) => {
     );
     if (!claimed.rowCount) return res.status(409).json({ error: 'Создатель уже назначен. Второго аккаунта создателя быть не может.' });
     await auth.pool.query("INSERT INTO auth_audit (actor_uid,action,target_uid) VALUES ($1,'owner_claim',$1)", [req.authUser.uid]);
+    await auth.clearOwnerSetupCode();
     req.authUser.role = 'owner';
     res.json({ isOwner: true });
   } catch (error) {
