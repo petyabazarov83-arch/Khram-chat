@@ -2128,11 +2128,11 @@
       myGroups.forEach(g => {
         const div = document.createElement('div');
         div.className = 'chat-item dynamic-item';
-        div.onclick = () => openChat(g.id, g.name, '', true);
+        div.onclick = () => openChat(g.id, g.name, g.avatar || '', true);
         div.innerHTML = `
           <div style="display:flex; align-items:center; gap:12px; flex:1;">
-            <div class="chat-avatar" style="background:var(--brand-color); color:#000;">👥</div>
-            <div><strong>${escapeHTML(g.name)}</strong><div style="font-size:12px; color:var(--text-muted);">Групповой чат</div></div>
+            <div class="chat-avatar" style="background:var(--brand-color); color:#000;">${g.avatar ? `<img src="${escapeHTML(g.avatar)}" style="width:100%;height:100%;object-fit:cover;">` : '👥'}</div>
+            <div><strong>${escapeHTML(g.name)}</strong><div style="font-size:12px; color:var(--text-muted);">${g.myRole === 'owner' ? 'Владелец' : g.myRole === 'admin' ? 'Администратор' : 'Групповой чат'}</div></div>
           </div>
         `;
         chatList.appendChild(div);
@@ -2159,6 +2159,32 @@
     document.getElementById('bot-chat-item').addEventListener('click', () => {
       openChat('bot-assistant', 'ИИ Помощник 🤖', '🤖', false);
     });
+
+    // Полноэкранный просмотр аватарок профилей и групп.
+    const avatarLightbox = document.getElementById('avatar-lightbox');
+    function openAvatarLightbox(src) {
+      if (!src) return;
+      document.getElementById('avatar-lightbox-image').src = src;
+      avatarLightbox.classList.add('active');
+    }
+    function closeAvatarLightbox() {
+      avatarLightbox.classList.remove('active');
+      document.getElementById('avatar-lightbox-image').src = '';
+    }
+    document.addEventListener('click', event => {
+      const avatarImage = event.target.closest('.chat-avatar img, .avatar-preview img');
+      if (avatarImage && avatarImage.src) {
+        event.preventDefault();
+        event.stopPropagation();
+        openAvatarLightbox(avatarImage.src);
+      }
+    });
+    document.getElementById('avatar-display').addEventListener('click', () => {
+      if (myProfile.avatar) openAvatarLightbox(myProfile.avatar);
+    });
+    document.getElementById('avatar-lightbox-close').addEventListener('click', closeAvatarLightbox);
+    avatarLightbox.addEventListener('click', event => { if (event.target === avatarLightbox) closeAvatarLightbox(); });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeAvatarLightbox(); });
 
     // Окно чата
     let currentChatUid = null;
@@ -2236,11 +2262,15 @@
 
       document.getElementById('active-chat-title').textContent = name;
       const avatarEl = document.getElementById('active-chat-avatar');
-      if (avatar) {
-        avatarEl.innerHTML = `<img src="${avatar}" style="width:100%;height:100%;object-fit:cover;">`;
+      const groupSummary = isGroup ? myGroups.find(group => group.id === targetUid) : null;
+      const chatAvatar = avatar || (groupSummary && groupSummary.avatar) || '';
+      if (chatAvatar) {
+        avatarEl.innerHTML = `<img src="${escapeHTML(chatAvatar)}" style="width:100%;height:100%;object-fit:cover;">`;
       } else {
         avatarEl.innerHTML = isGroup ? '👥' : '👤';
       }
+      document.getElementById('group-settings-btn').style.display = isGroup ? 'inline-flex' : 'none';
+      document.getElementById('join-group-call-btn').style.display = isGroup && activeGroupCallsForMe.has(targetUid) ? 'inline-flex' : 'none';
 
       updateChatHeaderStatus();
 
