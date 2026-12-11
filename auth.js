@@ -81,6 +81,8 @@ function createAuth({ app, io }) {
       "CREATE TABLE IF NOT EXISTS user_blocks (blocker_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, blocked_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (blocker_uid,blocked_uid), CHECK (blocker_uid <> blocked_uid));" +
       "CREATE INDEX IF NOT EXISTS user_blocks_blocked ON user_blocks (blocked_uid);" +
       "CREATE TABLE IF NOT EXISTS user_reports (id BIGSERIAL PRIMARY KEY, reporter_uid TEXT NOT NULL REFERENCES users(uid), target_uid TEXT NOT NULL REFERENCES users(uid), category TEXT NOT NULL, details TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','reviewing','resolved','dismissed')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reviewed_at TIMESTAMPTZ, reviewed_by TEXT REFERENCES users(uid), CHECK (reporter_uid <> target_uid));" +
+      "ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS attachment_storage_key TEXT NOT NULL DEFAULT ''; " +
+      "ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS attachment_name TEXT NOT NULL DEFAULT ''; " +
       "CREATE INDEX IF NOT EXISTS user_reports_status_created ON user_reports (status,created_at DESC);" +
       "CREATE TABLE IF NOT EXISTS chat_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_uid TEXT NOT NULL REFERENCES users(uid), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());" +
       "CREATE TABLE IF NOT EXISTS group_members (group_id TEXT NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE, user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT 'member', PRIMARY KEY (group_id,user_uid));" +
