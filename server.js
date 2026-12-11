@@ -193,6 +193,168 @@ app.delete('/api/push/subscribe', auth.httpAuth, async (req, res) => {
   }
 });
 
+function requireOwner(req, res, next) {
+  if (!req.authUser || req.authUser.role !== 'owner') return res.status(403).json({ error: 'Только создатель Храма может выполнять это действие.' });
+  next();
+}
+
+app.post('/api/owner/claim', auth.httpAuth, async (req, res) => {
+  const configuredCode = String(process.env.OWNER_SETUP_CODE || '');
+  const suppliedCode = String(req.body && req.body.code || '');
+  const left = Buffer.from(configuredCode);
+  const right = Buffer.from(suppliedCode);
+  if (left.length < 32 || right.length !== left.length || !crypto.timingSafeEqual(left, right)) {
+    return res.status(403).json({ error: 'Код создателя не настроен или неверен. Настрой OWNER_SETUP_CODE в Render.' });
+  }
+  try {
+    const current = await auth.pool.query("SELECT role FROM users WHERE uid=$1 AND is_active=true", [req.authUser.uid]);
+    if (!current.rowCount) return res.status(404).json({ error: 'Аккаунт не найден.' });
+    if (current.rows[0].role === 'owner') return res.json({ isOwner: true });
+    const claimed = await auth.pool.query(
+      "UPDATE users SET role='owner',updated_at=NOW() WHERE uid=$1 AND is_active=true AND NOT EXISTS (SELECT 1 FROM users WHERE role='owner') RETURNING uid",
+      [req.authUser.uid]
+    );
+    if (!claimed.rowCount) return res.status(409).json({ error: 'Создатель уже назначен. Второго аккаунта создателя быть не может.' });
+    await auth.pool.query("INSERT INTO auth_audit (actor_uid,action,target_uid) VALUES ($1,'owner_claim',$1)", [req.authUser.uid]);
+    req.authUser.role = 'owner';
+    res.json({ isOwner: true });
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'Создатель уже назначен.' });
+    console.error('Ошибка назначения создателя:', error.message);
+    res.status(500).json({ error: 'Не удалось назначить создателя.' });
+  }
+});
+
+app.get('/api/moderation/blocks', auth.httpAuth, async (req, res) => {
+  try {
+    const result = await auth.pool.query('SELECT blocked_uid FROM user_blocks WHERE blocker_uid=$1 ORDER BY created_at DESC', [req.authUser.uid]);
+    res.json({ blockedUids: result.rows.map(row => row.blocked_uid) });
+  } catch (error) {
+    console.error('Не удалось загрузить блокировки:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить список блокировок.' });
+  }
+});
+
+app.post('/api/moderation/block', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.body && req.body.targetUid || '').trim();
+  if (!targetUid || targetUid === req.authUser.uid || targetUid === 'bot-assistant' || targetUid.length > 180) return res.status(400).json({ error: 'Нельзя заблокировать этого пользователя.' });
+  try {
+    const target = await auth.pool.query('SELECT uid FROM users WHERE uid=$1 AND is_active=true AND role<>'owner'', [targetUid]);
+    if (!target.rowCount) return res.status(404).json({ error: 'Пользователь не найден.' });
+    await auth.pool.query('INSERT INTO user_blocks (blocker_uid,blocked_uid) VALUES ($1,$2) ON CONFLICT DO NOTHING', [req.authUser.uid,targetUid]);
+    res.json({ blocked: true, targetUid });
+  } catch (error) {
+    console.error('Не удалось заблокировать пользователя:', error.message);
+    res.status(500).json({ error: 'Не удалось заблокировать пользователя.' });
+  }
+});
+
+app.delete('/api/moderation/block/:uid', auth.httpAuth, async (req, res) => {
+  try {
+    await auth.pool.query('DELETE FROM user_blocks WHERE blocker_uid=$1 AND blocked_uid=$2', [req.authUser.uid,String(req.params.uid || '')]);
+    res.json({ blocked: false });
+  } catch (error) {
+    console.error('Не удалось снять блокировку:', error.message);
+    res.status(500).json({ error: 'Не удалось снять блокировку.' });
+  }
+});
+
+app.post('/api/moderation/report', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.body && req.body.targetUid || '').trim();
+  const category = String(req.body && req.body.category || '').trim();
+  const details = String(req.body && req.body.details || '').trim().slice(0,2000);
+  const allowedCategories = ['spam','harassment','impersonation','inappropriate','other'];
+  if (!targetUid || targetUid === req.authUser.uid || targetUid === 'bot-assistant' || !allowedCategories.includes(category)) {
+    return res.status(400).json({ error: 'Проверьте выбранного пользователя и причину жалобы.' });
+  }
+  try {
+    const recent = await auth.pool.query("SELECT COUNT(*)::int AS total FROM user_reports WHERE reporter_uid=$1 AND created_at>NOW()-INTERVAL '1 hour'", [req.authUser.uid]);
+    if (recent.rows[0].total >= 5) return res.status(429).json({ error: 'За час можно отправить не больше пяти жалоб.' });
+    const target = await auth.pool.query('SELECT uid FROM users WHERE uid=$1 AND is_active=true', [targetUid]);
+    if (!target.rowCount) return res.status(404).json({ error: 'Пользователь не найден.' });
+    const result = await auth.pool.query(
+      'INSERT INTO user_reports (reporter_uid,target_uid,category,details) VALUES ($1,$2,$3,$4) RETURNING id,created_at',
+      [req.authUser.uid,targetUid,category,details]
+    );
+    res.status(201).json({ submitted: true, reportId: result.rows[0].id });
+  } catch (error) {
+    console.error('Не удалось отправить жалобу:', error.message);
+    res.status(500).json({ error: 'Не удалось отправить жалобу.' });
+  }
+});
+
+app.get('/api/owner/reports', auth.httpAuth, requireOwner, async (req, res) => {
+  try {
+    const result = await auth.pool.query(
+      "SELECT r.id,r.category,r.details,r.status,r.created_at,r.reporter_uid,reporter.username AS reporter_name,r.target_uid,target.username AS target_name FROM user_reports r JOIN users reporter ON reporter.uid=r.reporter_uid JOIN users target ON target.uid=r.target_uid ORDER BY CASE r.status WHEN 'new' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,r.created_at DESC LIMIT 200"
+    );
+    res.json({ reports: result.rows });
+  } catch (error) {
+    console.error('Не удалось загрузить жалобы:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить жалобы.' });
+  }
+});
+
+app.patch('/api/owner/reports/:id', auth.httpAuth, requireOwner, async (req, res) => {
+  const status = String(req.body && req.body.status || '');
+  if (!['reviewing','resolved','dismissed'].includes(status)) return res.status(400).json({ error: 'Некорректный статус жалобы.' });
+  try {
+    const result = await auth.pool.query(
+      'UPDATE user_reports SET status=$1,reviewed_at=NOW(),reviewed_by=$2 WHERE id=$3 RETURNING id,status',
+      [status,req.authUser.uid,req.params.id]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Жалоба не найдена.' });
+    res.json({ report: result.rows[0] });
+  } catch (error) {
+    console.error('Не удалось обновить жалобу:', error.message);
+    res.status(500).json({ error: 'Не удалось обновить жалобу.' });
+  }
+});
+
+app.post('/api/owner/users/:uid/disable', auth.httpAuth, requireOwner, async (req, res) => {
+  const targetUid = String(req.params.uid || '');
+  if (!targetUid || targetUid === req.authUser.uid) return res.status(400).json({ error: 'Нельзя отключить собственный аккаунт создателя.' });
+  const client = await auth.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const target = await client.query('SELECT uid,role,is_active FROM users WHERE uid=$1 FOR UPDATE', [targetUid]);
+    if (!target.rowCount || !target.rows[0].is_active) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Активный пользователь не найден.' });
+    }
+    if (target.rows[0].role === 'owner') {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Нельзя отключить аккаунт создателя.' });
+    }
+    await client.query("UPDATE chat_groups SET owner_uid=$1 WHERE owner_uid=$2", [req.authUser.uid,targetUid]);
+    await client.query("INSERT INTO group_members (group_id,user_uid,role) SELECT id,$1,'owner' FROM chat_groups WHERE owner_uid=$1 ON CONFLICT (group_id,user_uid) DO UPDATE SET role='owner'", [req.authUser.uid]);
+    await client.query('DELETE FROM group_members WHERE user_uid=$1', [targetUid]);
+    await client.query('DELETE FROM user_contacts WHERE user_uid=$1 OR contact_uid=$1', [targetUid]);
+    await client.query('DELETE FROM user_blocks WHERE blocker_uid=$1 OR blocked_uid=$1', [targetUid]);
+    await client.query('DELETE FROM push_subscriptions WHERE user_uid=$1', [targetUid]);
+    await client.query('DELETE FROM user_rooms WHERE user_uid=$1', [targetUid]);
+    await client.query('DELETE FROM user_preferences WHERE user_uid=$1', [targetUid]);
+    await client.query('DELETE FROM user_chat_preferences WHERE user_uid=$1', [targetUid]);
+    await client.query("UPDATE messages SET payload=payload || jsonb_build_object('senderName','Удалённый пользователь','senderAvatar','') WHERE sender_uid=$1", [targetUid]);
+    await client.query(
+      "UPDATE users SET is_active=false,deleted_at=NOW(),username='Удалённый пользователь',username_norm=NULL,password_hash=NULL,recovery_code_hash=NULL,phone=NULL,phone_search_enabled=false,avatar='',updated_at=NOW() WHERE uid=$1",
+      [targetUid]
+    );
+    await client.query('INSERT INTO auth_audit (actor_uid,action,target_uid,details) VALUES ($1,\'account_disabled\',$2,$3::jsonb)', [req.authUser.uid,targetUid,JSON.stringify({ source: 'owner_moderation' })]);
+    await client.query('COMMIT');
+    io.to(targetUid).emit('account-disabled', { message: 'Ваш аккаунт отключён администрацией Храма.' });
+    const sockets = await io.in(targetUid).fetchSockets();
+    for (const connectedSocket of sockets) connectedSocket.disconnect(true);
+    res.json({ disabled: true, targetUid });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Не удалось отключить аккаунт:', error.message);
+    res.status(500).json({ error: 'Не удалось отключить аккаунт.' });
+  } finally {
+    client.release();
+  }
+});
+
 async function notifyNewMessage(message) {
   if (!pushVapidKeys || !auth.pool || !message || !message.senderUid) return;
   let recipientUids = [];
