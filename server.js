@@ -235,6 +235,21 @@ app.get('/api/moderation/blocks', auth.httpAuth, async (req, res) => {
   }
 });
 
+app.get('/api/moderation/status/:uid', auth.httpAuth, async (req, res) => {
+  const targetUid = String(req.params.uid || '');
+  if (!targetUid || targetUid === req.authUser.uid) return res.status(400).json({ error: 'Некорректный пользователь.' });
+  try {
+    const result = await auth.pool.query(
+      'SELECT EXISTS(SELECT 1 FROM user_blocks WHERE blocker_uid=$1 AND blocked_uid=$2) AS blocked_by_me, EXISTS(SELECT 1 FROM user_blocks WHERE blocker_uid=$2 AND blocked_uid=$1) AS blocked_me',
+      [req.authUser.uid,targetUid]
+    );
+    res.json({ blockedByMe: result.rows[0].blocked_by_me, blockedMe: result.rows[0].blocked_me });
+  } catch (error) {
+    console.error('Не удалось проверить блокировку:', error.message);
+    res.status(500).json({ error: 'Не удалось проверить блокировку.' });
+  }
+});
+
 app.post('/api/moderation/block', auth.httpAuth, async (req, res) => {
   const targetUid = String(req.body && req.body.targetUid || '').trim();
   if (!targetUid || targetUid === req.authUser.uid || targetUid === 'bot-assistant' || targetUid.length > 180) return res.status(400).json({ error: 'Нельзя заблокировать этого пользователя.' });
