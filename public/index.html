@@ -1742,6 +1742,8 @@
       button.disabled = true;
       try {
         await moderationRequest('/api/owner/claim', { method: 'POST', body: JSON.stringify({ code: codeInput.value }) });
+        localStorage.setItem('khram_role', 'owner');
+        codeInput.value = '';
         alert('Аккаунт назначен создателем Храма. Сейчас страница обновится.');
         location.reload();
       } catch (error) { alert(error.message); }
