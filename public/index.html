@@ -1392,6 +1392,7 @@
         <input id="gif-catalog-query" class="input-field" maxlength="50" placeholder="Найти GIF..." autocomplete="off" style="min-width:0;flex:1;">
         <button type="submit" class="call-btn">Найти</button>
       </form>
+      <button type="button" id="gif-catalog-local-file" class="btn-secondary">📁 Отправить GIF с устройства</button>
       <div id="gif-catalog-status" class="gif-catalog-status" role="status" aria-live="polite">Загружаем популярные GIF…</div>
       <div id="gif-catalog-results" class="gif-catalog-results"></div>
       <div style="font-size:11px;color:var(--text-muted);text-align:center;">Powered by GIPHY · Рейтинг G</div>
@@ -3404,8 +3405,8 @@
       else loadGifCatalog('');
     });
 
-    document.getElementById('send-gif-btn').addEventListener('click', () => {
-      if (!currentChatUid) return alert('Сначала откройте чат.');
+    document.getElementById('gif-catalog-local-file').addEventListener('click', () => {
+      closeGifCatalog();
       document.getElementById('gif-input').click();
     });
 
