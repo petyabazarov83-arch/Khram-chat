@@ -1653,6 +1653,7 @@
       if (call) call.disabled = Boolean(restricted);
       const state = document.getElementById('active-chat-status');
       if (restricted && state) state.textContent = currentSafetyStatus.blockedMe ? '⛔ Вы заблокированы собеседником' : '🚫 Пользователь заблокирован';
+      else if (currentChatUid && typeof updateChatHeaderStatus === 'function') updateChatHeaderStatus();
     }
     async function refreshSafetyStatus(targetUid) {
       if (!targetUid || targetUid === 'bot-assistant') return;
