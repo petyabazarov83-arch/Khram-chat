@@ -392,6 +392,7 @@ app.post('/api/owner/users/:uid/disable', auth.httpAuth, requireOwner, async (re
     );
     await client.query('INSERT INTO auth_audit (actor_uid,action,target_uid,details) VALUES ($1,\'account_disabled\',$2,$3::jsonb)', [req.authUser.uid,targetUid,JSON.stringify({ source: 'owner_moderation' })]);
     await client.query('COMMIT');
+    io.emit('user-profile-updated', { uid: targetUid, username: 'Удалённый пользователь', avatar: '' });
     const sockets = await io.in(targetUid).fetchSockets();
     for (const connectedSocket of sockets) {
       connectedSocket.emit('account-disabled', { message: 'Ваш аккаунт отключён администрацией Храма.' });
