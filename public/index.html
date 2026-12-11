@@ -1376,9 +1376,14 @@
           <option value="harassment">Оскорбления или травля</option>
           <option value="impersonation">Выдаёт себя за другого</option>
           <option value="inappropriate">Неподходящий контент</option>
+          <option value="fraud">Мошенничество</option>
           <option value="other">Другая причина</option>
         </select>
         <textarea id="user-report-details" class="input-field" rows="3" maxlength="2000" placeholder="Опиши ситуацию (необязательно)"></textarea>
+        <label class="call-btn" style="justify-content:center;cursor:pointer;">📎 Прикрепить скриншот или фото
+          <input type="file" id="user-report-attachment" accept="image/jpeg,image/png,image/gif,image/webp,image/heic,image/heif,image/avif,image/bmp" style="display:none;">
+        </label>
+        <div id="user-report-attachment-name" style="font-size:12px;color:var(--text-muted);">Можно прикрепить одно изображение до 8 МБ.</div>
         <button type="button" class="call-btn" id="user-report-submit">Отправить жалобу</button>
       </div>
     </div>
@@ -1712,20 +1717,38 @@
         alert(error.message);
       } finally { button.disabled = currentSafetyStatus.blockedMe; }
     });
+    const reportAttachmentInput = document.getElementById('user-report-attachment');
+    reportAttachmentInput.addEventListener('change', () => {
+      const file = reportAttachmentInput.files && reportAttachmentInput.files[0];
+      document.getElementById('user-report-attachment-name').textContent = file ? file.name + ' · ' + (file.size / 1024 / 1024).toFixed(1) + ' МБ' : 'Можно прикрепить одно изображение до 8 МБ.';
+    });
     document.getElementById('user-report-submit').addEventListener('click', async () => {
       if (!currentChatUid) return;
       const button = document.getElementById('user-report-submit');
       button.disabled = true;
       try {
+        let attachment = null;
+        const reportFile = reportAttachmentInput.files && reportAttachmentInput.files[0];
+        if (reportFile) {
+          if (!reportFile.type.startsWith('image/')) throw new Error('Для доказательства выбери изображение или скриншот.');
+          if (reportFile.size > 8 * 1024 * 1024) throw new Error('Изображение для жалобы должно быть не больше 8 МБ.');
+          const uploaded = await uploadFileToServer(reportFile);
+          attachment = { storageKey: uploaded.storageKey, fileName: reportFile.name, fileType: reportFile.type };
+        }
         await moderationRequest('/api/moderation/report', {
           method: 'POST',
           body: JSON.stringify({
             targetUid: currentChatUid,
             category: document.getElementById('user-report-category').value,
-            details: document.getElementById('user-report-details').value
+            details: document.getElementById('user-report-details').value,
+            attachmentStorageKey: attachment ? attachment.storageKey : '',
+            attachmentName: attachment ? attachment.fileName : '',
+            attachmentType: attachment ? attachment.fileType : ''
           })
         });
         document.getElementById('user-report-details').value = '';
+        reportAttachmentInput.value = '';
+        document.getElementById('user-report-attachment-name').textContent = 'Можно прикрепить одно изображение до 8 МБ.';
         alert('Жалоба отправлена создателю Храма. Спасибо, что помогаешь поддерживать порядок.');
         safetyModal.classList.remove('active');
       } catch (error) { alert(error.message); }
@@ -1767,7 +1790,7 @@
           return;
         }
         status.textContent = 'Жалоб: ' + result.reports.length;
-        const labels = { spam: 'Спам или реклама', harassment: 'Оскорбления или травля', impersonation: 'Выдаёт себя за другого', inappropriate: 'Неподходящий контент', other: 'Другая причина' };
+        const labels = { spam: 'Спам или реклама', harassment: 'Оскорбления или травля', impersonation: 'Выдаёт себя за другого', inappropriate: 'Неподходящий контент', fraud: 'Мошенничество', other: 'Другая причина' };
         for (const report of result.reports) {
           const card = document.createElement('div');
           card.style.cssText = 'padding:10px;border:1px solid var(--border-color);border-radius:10px;display:flex;flex-direction:column;gap:6px;';
@@ -1779,6 +1802,14 @@
           const details = document.createElement('div');
           details.style.cssText = 'font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;';
           details.textContent = report.details || 'Без дополнительного описания.';
+          let attachmentLink = null;
+          if (report.attachment_url) {
+            attachmentLink = document.createElement('a');
+            attachmentLink.href = report.attachment_url;
+            attachmentLink.target = '_blank';
+            attachmentLink.rel = 'noopener noreferrer';
+            attachmentLink.textContent = '📎 Доказательство: ' + (report.attachment_name || 'Открыть изображение');
+          }
           const state = document.createElement('div');
           state.style.cssText = 'font-size:11px;color:var(--text-muted);';
           state.textContent = 'Статус: ' + report.status + ' · ' + new Date(report.created_at).toLocaleString();
@@ -1808,7 +1839,9 @@
             } catch (error) { alert(error.message); }
           });
           actions.append(statusButton, disableButton);
-          card.append(title, description, details, state, actions);
+          card.append(title, description, details);
+          if (attachmentLink) card.append(attachmentLink);
+          card.append(state, actions);
           list.append(card);
         }
       } catch (error) { status.textContent = error.message || 'Не удалось загрузить жалобы.'; }
@@ -3822,7 +3855,8 @@
     let rtcIceServers = [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun.cloudflare.com:3478' }
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:stun2.l.google.com:19302' }
     ];
     const pendingIceCandidates = {};
     const remoteStreams = {};
