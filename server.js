@@ -194,6 +194,10 @@ app.delete('/api/push/subscribe', auth.httpAuth, async (req, res) => {
   }
 });
 
+// Единственный заранее разрешённый аккаунт для первоначального назначения создателя.
+// UID не является паролем; назначение всё равно требует входа в этот аккаунт.
+const OWNER_BOOTSTRAP_UID = 'user-5ecb2670-8481-4b1c-97e1-2383e12f5235';
+
 const ownerClaimAttempts = new Map();
 function requireOwner(req, res, next) {
   if (!req.authUser || req.authUser.role !== 'owner') return res.status(403).json({ error: 'Только создатель Храма может выполнять это действие.' });
@@ -203,7 +207,7 @@ function requireOwner(req, res, next) {
 app.get('/api/owner/bootstrap-status', auth.httpAuth, async (req, res) => {
   try {
     const owner = await auth.pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1");
-    const allowedUid = String(process.env.OWNER_ACCOUNT_UID || '').trim();
+    const allowedUid = String(process.env.OWNER_ACCOUNT_UID || OWNER_BOOTSTRAP_UID || '').trim();
     const ownerExists = owner.rowCount > 0;
     const uidConfigured = Boolean(allowedUid);
     const uidMatches = uidConfigured && allowedUid === req.authUser.uid;
@@ -246,7 +250,7 @@ app.post('/api/owner/claim', auth.httpAuth, async (req, res) => {
   else previousAttempt.count += 1;
   const configuredCode = auth.getOwnerSetupCode();
   const suppliedCode = String(req.body && req.body.code || '').trim();
-  const allowedUid = String(process.env.OWNER_ACCOUNT_UID || '').trim();
+  const allowedUid = String(process.env.OWNER_ACCOUNT_UID || OWNER_BOOTSTRAP_UID || '').trim();
   const authorizedByUid = Boolean(allowedUid) && allowedUid === req.authUser.uid;
   const left = Buffer.from(configuredCode);
   const right = Buffer.from(suppliedCode);
