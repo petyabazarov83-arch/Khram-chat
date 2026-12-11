@@ -2766,18 +2766,39 @@
       circleModal.classList.remove('active');
     }
 
-    // СОЗДАНИЕ ГРУППЫ
+    // СОЗДАНИЕ И УПРАВЛЕНИЕ ГРУППАМИ
     const groupModal = document.getElementById('group-modal');
+    let newGroupAvatar = '';
+    let groupManagementData = null;
+    const groupManagementModal = document.getElementById('group-management-modal');
+
+    document.getElementById('new-group-avatar-input').addEventListener('change', async event => {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const status = document.getElementById('new-group-avatar-status');
+      status.textContent = 'Обрабатываем фотографию…';
+      try {
+        newGroupAvatar = await normalizeAvatarFile(file);
+        status.textContent = 'Фото группы готово.';
+      } catch (error) {
+        status.textContent = error.message || 'Не удалось обработать фото.';
+        newGroupAvatar = '';
+      } finally { event.target.value = ''; }
+    });
+
     document.getElementById('create-group-btn').addEventListener('click', () => {
       const listDiv = document.getElementById('group-members-list');
       listDiv.innerHTML = '';
-      contacts.forEach(c => {
+      contacts.forEach(contact => {
         listDiv.innerHTML += `
-          <label style="display:flex; align-items:center; gap:8px;">
-            <input type="checkbox" value="${c.uid}" class="group-member-checkbox"> ${escapeHTML(c.name)}
-          </label>
-        `;
+          <label style="display:flex;align-items:center;gap:8px;">
+            <input type="checkbox" value="${escapeHTML(contact.uid)}" class="group-member-checkbox" style="width:auto;">
+            ${escapeHTML(contact.name)}
+          </label>`;
       });
+      newGroupAvatar = '';
+      document.getElementById('new-group-avatar-status').textContent = '';
+      document.getElementById('new-group-photo-admins').checked = true;
       groupModal.classList.add('active');
     });
 
@@ -2785,21 +2806,184 @@
 
     document.getElementById('confirm-create-group-btn').addEventListener('click', () => {
       const name = document.getElementById('group-name-input').value.trim();
-      const checkboxes = document.querySelectorAll('.group-member-checkbox:checked');
-      const selectedMembers = Array.from(checkboxes).map(cb => cb.value);
-
+      const selectedMembers = Array.from(document.querySelectorAll('.group-member-checkbox:checked')).map(input => input.value);
       if (!name) return alert('Введите название группы!');
-      socket.emit('create-group', { name, members: selectedMembers, ownerUid: myProfile.uid });
+      socket.emit('create-group', {
+        name, avatar: newGroupAvatar, members: selectedMembers,
+        settings: {
+          photo: document.getElementById('new-group-photo-admins').checked ? 'admins' : 'all',
+          info: 'admins', addMembers: 'admins'
+        }
+      });
       groupModal.classList.remove('active');
       document.getElementById('group-name-input').value = '';
     });
 
-    socket.on('group-created', (group) => {
-      if (!myGroups.some(g => g.id === group.id)) {
-        myGroups.push(group);
-        localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
-        renderContacts();
+    function normalizeGroupSummary(group) {
+      const detailedMembers = Array.isArray(group.members) ? group.members : [];
+      const ownMember = detailedMembers.find(member => typeof member === 'object' && member.uid === myProfile.uid);
+      return {
+        ...group,
+        members: detailedMembers.map(member => typeof member === 'string' ? member : member.uid).filter(Boolean),
+        myRole: ownMember?.role || (group.ownerUid === myProfile.uid ? 'owner' : 'member')
+      };
+    }
+
+    socket.on('group-created', group => {
+      if (!group || !group.id) return;
+      const summary = normalizeGroupSummary(group);
+      const idx = myGroups.findIndex(item => item.id === summary.id);
+      if (idx >= 0) myGroups[idx] = { ...myGroups[idx], ...summary };
+      else myGroups.push(summary);
+      localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
+      renderContacts();
+    });
+
+    function openGroupManagement() {
+      if (!currentChatUid || !isCurrentGroup) return;
+      groupManagementModal.classList.add('active');
+      document.getElementById('group-management-members').textContent = 'Загружаем участников…';
+      socket.emit('get-group-details', { groupId: currentChatUid });
+    }
+    document.getElementById('group-settings-btn').addEventListener('click', openGroupManagement);
+    document.getElementById('close-group-management').addEventListener('click', () => groupManagementModal.classList.remove('active'));
+
+    function renderGroupManagement(group) {
+      groupManagementData = group;
+      const isOwner = group.myRole === 'owner';
+      const isAdmin = group.myRole === 'admin';
+      document.getElementById('edit-group-name').value = group.name || '';
+      document.getElementById('group-photo-permission').value = group.settings?.photo || 'admins';
+      document.getElementById('group-info-permission').value = group.settings?.info || 'admins';
+      document.getElementById('group-add-permission').value = group.settings?.addMembers || 'admins';
+      ['group-photo-permission','group-info-permission','group-add-permission'].forEach(id => {
+        document.getElementById(id).disabled = !isOwner;
+      });
+      document.getElementById('edit-group-name').disabled = !(isOwner || isAdmin || group.settings?.info === 'all');
+      document.getElementById('save-group-settings').style.display =
+        (isOwner || isAdmin || group.settings?.info === 'all') ? 'inline-flex' : 'none';
+
+      const membersBox = document.getElementById('group-management-members');
+      membersBox.innerHTML = '';
+      (group.members || []).forEach(member => {
+        const row = document.createElement('div');
+        row.className = 'group-member-row';
+        const avatar = member.avatar
+          ? `<img src="${escapeHTML(member.avatar)}" style="width:34px;height:34px;border-radius:50%;object-fit:cover;">`
+          : '<span style="width:34px;height:34px;border-radius:50%;background:var(--bg-main);display:grid;place-items:center;">👤</span>';
+        const roleText = member.role === 'owner' ? 'Владелец' : member.role === 'admin' ? 'Администратор' : 'Участник';
+        let actions = '';
+        if (group.myRole === 'owner' && member.role !== 'owner') {
+          actions += `<button class="call-btn" data-group-action="${member.role === 'admin' ? 'demote' : 'promote'}" data-uid="${escapeHTML(member.uid)}">${member.role === 'admin' ? 'Снять админа' : 'Назначить админом'}</button>`;
+          actions += `<button class="call-btn danger" data-group-action="remove" data-uid="${escapeHTML(member.uid)}">Выгнать</button>`;
+        } else if (group.myRole === 'admin' && member.role === 'member') {
+          actions += `<button class="call-btn danger" data-group-action="remove" data-uid="${escapeHTML(member.uid)}">Выгнать</button>`;
+        }
+        row.innerHTML = `${avatar}<div style="min-width:0;"><strong>${escapeHTML(member.name || 'Пользователь')}</strong><div style="font-size:11px;color:var(--text-muted);">${roleText}</div></div><div class="member-actions">${actions}</div>`;
+        membersBox.appendChild(row);
+      });
+
+      const addBox = document.getElementById('group-add-members-list');
+      addBox.innerHTML = '';
+      const existing = new Set((group.members || []).map(member => member.uid));
+      const available = contacts.filter(contact => !existing.has(contact.uid));
+      available.forEach(contact => {
+        const label = document.createElement('label');
+        label.style.cssText = 'display:flex;align-items:center;gap:8px;';
+        label.innerHTML = `<input type="checkbox" class="group-add-checkbox" value="${escapeHTML(contact.uid)}" style="width:auto;"> ${escapeHTML(contact.name)}`;
+        addBox.appendChild(label);
+      });
+      if (!available.length) addBox.textContent = 'Все ваши контакты уже в группе.';
+      document.getElementById('group-add-members-btn').style.display =
+        (group.myRole === 'owner' || group.myRole === 'admin' || group.settings?.addMembers === 'all') ? 'inline-flex' : 'none';
+    }
+
+    socket.on('group-details', group => {
+      if (!group || group.id !== currentChatUid) return;
+      renderGroupManagement(group);
+    });
+
+    document.getElementById('group-management-members').addEventListener('click', event => {
+      const button = event.target.closest('button[data-group-action]');
+      if (!button || !groupManagementData) return;
+      const memberUid = button.dataset.uid;
+      const action = button.dataset.groupAction;
+      if (action === 'remove') {
+        if (!confirm('Удалить этого участника из группы?')) return;
+        socket.emit('group-remove-member', { groupId: groupManagementData.id, memberUid });
+      } else {
+        socket.emit('group-set-admin', { groupId: groupManagementData.id, memberUid, isAdmin: action === 'promote' });
       }
+    });
+
+    document.getElementById('group-add-members-btn').addEventListener('click', () => {
+      if (!groupManagementData) return;
+      const members = Array.from(document.querySelectorAll('.group-add-checkbox:checked')).map(input => input.value);
+      if (!members.length) return alert('Выбери хотя бы одного участника.');
+      socket.emit('group-add-members', { groupId: groupManagementData.id, members });
+    });
+
+    document.getElementById('save-group-settings').addEventListener('click', () => {
+      if (!groupManagementData) return;
+      const payload = {
+        groupId: groupManagementData.id,
+        name: document.getElementById('edit-group-name').value.trim()
+      };
+      if (groupManagementData.myRole === 'owner') {
+        payload.settings = {
+          photo: document.getElementById('group-photo-permission').value,
+          info: document.getElementById('group-info-permission').value,
+          addMembers: document.getElementById('group-add-permission').value
+        };
+      }
+      socket.emit('group-update', payload);
+    });
+
+    document.getElementById('edit-group-avatar-input').addEventListener('change', async event => {
+      const file = event.target.files && event.target.files[0];
+      if (!file || !groupManagementData) return;
+      try {
+        const avatar = await normalizeAvatarFile(file);
+        socket.emit('group-update', { groupId: groupManagementData.id, avatar });
+      } catch (error) { alert(error.message || 'Не удалось обработать фотографию.'); }
+      finally { event.target.value = ''; }
+    });
+
+    socket.on('group-updated', group => {
+      if (!group || !group.id) return;
+      const detailed = normalizeGroupSummary(group);
+      const idx = myGroups.findIndex(item => item.id === group.id);
+      if (idx >= 0) myGroups[idx] = { ...myGroups[idx], ...detailed };
+      else if (detailed.members.includes(myProfile.uid)) myGroups.push(detailed);
+      localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
+      renderContacts();
+      if (currentChatUid === group.id) {
+        document.getElementById('active-chat-title').textContent = group.name;
+        const avatarEl = document.getElementById('active-chat-avatar');
+        avatarEl.innerHTML = group.avatar ? `<img src="${escapeHTML(group.avatar)}" style="width:100%;height:100%;object-fit:cover;">` : '👥';
+        if (groupManagementModal.classList.contains('active')) renderGroupManagement({
+          ...group, myRole: detailed.myRole
+        });
+      }
+    });
+
+    socket.on('group-removed', data => {
+      if (!data?.groupId) return;
+      myGroups = myGroups.filter(group => group.id !== data.groupId);
+      localStorage.setItem('khram_groups_' + myProfile.uid, JSON.stringify(myGroups));
+      renderContacts();
+      if (currentChatUid === data.groupId) {
+        if (activeGroupCallId === data.groupId) endCall(false);
+        groupManagementModal.classList.remove('active');
+        document.getElementById('chat-window-modal').classList.remove('active');
+        currentChatUid = null;
+        isCurrentGroup = false;
+        alert('Тебя удалили из этой группы.');
+      }
+    });
+
+    socket.on('group-management-error', data => {
+      alert(data?.error || 'Не удалось выполнить действие с группой.');
     });
 
     // ФОН ЧАТА
