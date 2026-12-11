@@ -1012,6 +1012,60 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('get-group-details', async (data) => {
+    if (!socket.authUser || !chatStore || !data?.groupId) return;
+    try { socket.emit('group-details', await chatStore.getGroupDetails(socket.authUser, String(data.groupId))); }
+    catch (error) { socket.emit('group-management-error', { error: error.message || 'Не удалось загрузить настройки группы.' }); }
+  });
+
+  socket.on('group-add-members', async (data) => {
+    if (!socket.authUser || !chatStore || !data?.groupId) return;
+    const groupId = String(data.groupId);
+    try {
+      const before = await chatStore.getGroupDetails(socket.authUser, groupId);
+      const oldIds = new Set(before.members.map(member => member.uid));
+      const updated = await chatStore.addGroupMembers(socket.authUser, groupId, data.members);
+      const added = updated.members.filter(member => !oldIds.has(member.uid));
+      for (const member of added) {
+        io.in(member.uid).socketsJoin(groupId);
+        if (activeGroupCalls.has(groupId)) io.to(member.uid).emit('group-call-invitation', { groupId, fromUid: socket.authUser.uid, fromName: socket.authUser.username });
+      }
+      io.to(groupId).emit('group-updated', updated);
+    } catch (error) { socket.emit('group-management-error', { error: error.message || 'Не удалось добавить участников.' }); }
+  });
+
+  socket.on('group-remove-member', async (data) => {
+    if (!socket.authUser || !chatStore || !data?.groupId || !data?.memberUid) return;
+    const groupId = String(data.groupId), memberUid = String(data.memberUid);
+    try {
+      const updated = await chatStore.removeGroupMember(socket.authUser, groupId, memberUid);
+      io.in(memberUid).socketsLeave(groupId);
+      const roster = activeGroupCalls.get(groupId);
+      if (roster && roster.delete(memberUid)) {
+        io.to(groupId).emit('group-call-peer-left', { groupId, uid: memberUid });
+        if (!roster.size) activeGroupCalls.delete(groupId);
+      }
+      io.to(memberUid).emit('group-removed', { groupId });
+      io.to(groupId).emit('group-updated', updated);
+    } catch (error) { socket.emit('group-management-error', { error: error.message || 'Не удалось удалить участника.' }); }
+  });
+
+  socket.on('group-set-admin', async (data) => {
+    if (!socket.authUser || !chatStore || !data?.groupId || !data?.memberUid) return;
+    try {
+      const updated = await chatStore.setGroupAdmin(socket.authUser, String(data.groupId), String(data.memberUid), Boolean(data.isAdmin));
+      io.to(String(data.groupId)).emit('group-updated', updated);
+    } catch (error) { socket.emit('group-management-error', { error: error.message || 'Не удалось изменить роль.' }); }
+  });
+
+  socket.on('group-update', async (data) => {
+    if (!socket.authUser || !chatStore || !data?.groupId) return;
+    try {
+      const updated = await chatStore.updateGroup(socket.authUser, String(data.groupId), data);
+      io.to(String(data.groupId)).emit('group-updated', updated);
+    } catch (error) { socket.emit('group-management-error', { error: error.message || 'Не удалось сохранить настройки группы.' }); }
+  });
+
   socket.on('delete-chat', async (data) => {
     const actor = socket.authUser;
     if (!actor || !chatStore || !data || !data.chatId) return;
