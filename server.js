@@ -401,7 +401,7 @@ app.post('/api/owner/users/:uid/disable', auth.httpAuth, requireOwner, async (re
     for (const file of uploadedFiles.rows) {
       const storageKey = String(file.storage_key || '');
       const filename = path.basename(storageKey);
-      if (storageKey.startsWith('uploads/') && filename === storageKey.slice('uploads/'.length) && /^[a-f0-9-]+(?:\\.[a-z0-9]{1,12})?$/i.test(filename)) {
+      if (storageKey.startsWith('uploads/') && filename === storageKey.slice('uploads/'.length) && /^[a-f0-9-]+(?:\.[a-z0-9]{1,12})?$/i.test(filename)) {
         await fs.promises.unlink(path.join(uploadDir, filename)).catch(() => {});
       }
     }
