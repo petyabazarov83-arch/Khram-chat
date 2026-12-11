@@ -193,12 +193,21 @@ app.delete('/api/push/subscribe', auth.httpAuth, async (req, res) => {
   }
 });
 
+const ownerClaimAttempts = new Map();
 function requireOwner(req, res, next) {
   if (!req.authUser || req.authUser.role !== 'owner') return res.status(403).json({ error: 'Только создатель Храма может выполнять это действие.' });
   next();
 }
 
 app.post('/api/owner/claim', auth.httpAuth, async (req, res) => {
+  const attemptKey = String(req.authUser.uid) + ':' + String(req.ip || 'unknown');
+  const now = Date.now();
+  const previousAttempt = ownerClaimAttempts.get(attemptKey);
+  if (previousAttempt && now - previousAttempt.startedAt < 3600000 && previousAttempt.count >= 5) {
+    return res.status(429).json({ error: 'Слишком много попыток. Попробуйте через час.' });
+  }
+  if (!previousAttempt || now - previousAttempt.startedAt >= 3600000) ownerClaimAttempts.set(attemptKey, { startedAt: now, count: 1 });
+  else previousAttempt.count += 1;
   const configuredCode = String(process.env.OWNER_SETUP_CODE || '');
   const suppliedCode = String(req.body && req.body.code || '');
   const left = Buffer.from(configuredCode);
@@ -350,6 +359,10 @@ app.post('/api/owner/users/:uid/disable', auth.httpAuth, requireOwner, async (re
     await client.query('DELETE FROM user_rooms WHERE user_uid=$1', [targetUid]);
     await client.query('DELETE FROM user_preferences WHERE user_uid=$1', [targetUid]);
     await client.query('DELETE FROM user_chat_preferences WHERE user_uid=$1', [targetUid]);
+    await client.query('DELETE FROM time_capsules WHERE sender_uid=$1 OR target_uid=$1', [targetUid]);
+    await client.query('DELETE FROM chat_board_items WHERE creator_uid=$1', [targetUid]);
+    await client.query('DELETE FROM chat_chronicle WHERE creator_uid=$1', [targetUid]);
+    await client.query('DELETE FROM chat_games WHERE host_uid=$1', [targetUid]);
     await client.query("UPDATE messages SET payload=payload || jsonb_build_object('senderName','Удалённый пользователь','senderAvatar','') WHERE sender_uid=$1", [targetUid]);
     await client.query(
       "UPDATE users SET is_active=false,deleted_at=NOW(),username='Удалённый пользователь',username_norm=NULL,password_hash=NULL,recovery_code_hash=NULL,phone=NULL,phone_search_enabled=false,avatar='',updated_at=NOW() WHERE uid=$1",
@@ -357,9 +370,11 @@ app.post('/api/owner/users/:uid/disable', auth.httpAuth, requireOwner, async (re
     );
     await client.query('INSERT INTO auth_audit (actor_uid,action,target_uid,details) VALUES ($1,\'account_disabled\',$2,$3::jsonb)', [req.authUser.uid,targetUid,JSON.stringify({ source: 'owner_moderation' })]);
     await client.query('COMMIT');
-    io.to(targetUid).emit('account-disabled', { message: 'Ваш аккаунт отключён администрацией Храма.' });
     const sockets = await io.in(targetUid).fetchSockets();
-    for (const connectedSocket of sockets) connectedSocket.disconnect(true);
+    for (const connectedSocket of sockets) {
+      connectedSocket.emit('account-disabled', { message: 'Ваш аккаунт отключён администрацией Храма.' });
+      connectedSocket.disconnect(true);
+    }
     res.json({ disabled: true, targetUid });
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
