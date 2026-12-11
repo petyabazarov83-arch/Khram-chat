@@ -204,10 +204,18 @@ app.get('/api/owner/bootstrap-status', auth.httpAuth, async (req, res) => {
   try {
     const owner = await auth.pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1");
     const allowedUid = String(process.env.OWNER_ACCOUNT_UID || '').trim();
+    const ownerExists = owner.rowCount > 0;
+    const uidConfigured = Boolean(allowedUid);
+    const uidMatches = uidConfigured && allowedUid === req.authUser.uid;
     res.set('Cache-Control', 'no-store');
     res.json({
       isOwner: req.authUser.role === 'owner',
-      canClaim: !owner.rowCount && Boolean(allowedUid) && allowedUid === req.authUser.uid
+      canClaim: !ownerExists && uidMatches,
+      diagnostics: {
+        ownerExists,
+        uidConfigured,
+        uidMatches
+      }
     });
   } catch (error) {
     res.status(500).json({ error: 'Не удалось проверить доступ к настройке создателя.' });
