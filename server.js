@@ -1556,6 +1556,7 @@ io.on('connection', (socket) => {
     }
     io.to(String(data.targetUid)).emit('ice-candidate', {
       fromUid: socket.authUser.uid,
+      callId: data.callId ? String(data.callId) : null,
       candidate: data.candidate
     });
     acknowledgeSignal(ack, true);
