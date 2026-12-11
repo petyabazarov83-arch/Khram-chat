@@ -1279,6 +1279,7 @@
           <input type="file" id="ringtone-input" style="display:none;">
         </label>
         <div id="ringtone-status" style="font-size:12px; color:var(--text-muted); text-align:center;">Стандартный рингтон</div>
+        <button type="button" id="ringtone-convert-btn" class="call-btn" style="display:none;width:100%;max-width:320px;justify-content:center;">Преобразовать в MP3</button>
         <div style="display:flex; gap:8px; width:100%; max-width:320px;">
           <button id="play-ringtone-btn" class="call-btn" style="flex:1; justify-content:center;">▶ Прослушать</button>
           <button id="reset-ringtone-btn" class="call-btn danger" style="flex:1; justify-content:center;">Сбросить</button>
@@ -1917,6 +1918,8 @@
     const ringtoneInput = document.getElementById('ringtone-input');
     const ringtoneStatus = document.getElementById('ringtone-status');
     const playRingtoneButton = document.getElementById('play-ringtone-btn');
+    const convertRingtoneButton = document.getElementById('ringtone-convert-btn');
+    let ringtoneConversionSource = null;
 
     function openRingtoneDatabase() {
       return new Promise((resolve, reject) => {
@@ -1969,18 +1972,22 @@
     }
 
     function setRingtoneBlob(blob) {
+      convertRingtoneButton.style.display = 'none';
+      ringtoneConversionSource = blob;
       if (ringtoneObjectUrl) URL.revokeObjectURL(ringtoneObjectUrl);
       customRingtone = blob;
       ringtoneObjectUrl = URL.createObjectURL(blob);
       ringtoneAudio.pause();
       ringtoneAudio = new Audio(ringtoneObjectUrl);
       ringtoneAudio.addEventListener('error', () => {
-        ringtoneStatus.textContent = 'Файл сохранён, но этот формат браузер не умеет воспроизводить.';
+        ringtoneStatus.textContent = 'Этот формат не воспроизводится напрямую. Можно попробовать преобразовать его в MP3.';
         playRingtoneButton.disabled = true;
+        convertRingtoneButton.style.display = 'flex';
       });
       ringtoneAudio.addEventListener('canplay', () => {
         playRingtoneButton.disabled = false;
         ringtoneStatus.textContent = 'Рингтон загружен · ' + (blob.size / (1024 * 1024)).toFixed(1) + ' МБ';
+        convertRingtoneButton.style.display = 'none';
       }, { once: true });
       ringtoneStatus.textContent = 'Рингтон загружен, проверяем возможность воспроизведения…';
       playRingtoneButton.disabled = false;
@@ -2030,6 +2037,102 @@
         ringtoneInput.value = '';
       }
     });
+
+
+    async function loadMp3Encoder() {
+      if (window.lamejs && window.lamejs.Mp3Encoder) return window.lamejs;
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = '/vendor/lame.min.js';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('Не удалось загрузить MP3-конвертер.'));
+        document.head.appendChild(script);
+      });
+      if (!window.lamejs || !window.lamejs.Mp3Encoder) throw new Error('MP3-конвертер недоступен.');
+      return window.lamejs;
+    }
+
+    function floatToPcm16(samples) {
+      const pcm = new Int16Array(samples.length);
+      for (let i = 0; i < samples.length; i++) {
+        const sample = Math.max(-1, Math.min(1, samples[i]));
+        pcm[i] = sample < 0 ? sample * 32768 : sample * 32767;
+      }
+      return pcm;
+    }
+
+    convertRingtoneButton.addEventListener('click', async () => {
+      const source = ringtoneConversionSource;
+      if (!source) return;
+      if (source.size > 30 * 1024 * 1024) {
+        alert('Для безопасного преобразования на телефоне исходный файл должен быть не больше 30 МБ. Большие файлы можно оставить как есть, если браузер их поддерживает.');
+        return;
+      }
+      convertRingtoneButton.disabled = true;
+      playRingtoneButton.disabled = true;
+      ringtoneStatus.textContent = 'Подготавливаем преобразование в MP3…';
+      let audioContext = null;
+      try {
+        const encoderLib = await loadMp3Encoder();
+        const arrayBuffer = await source.arrayBuffer();
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) throw new Error('Браузер не поддерживает обработку аудио.');
+        audioContext = new AudioContextClass();
+        const decoded = await audioContext.decodeAudioData(arrayBuffer);
+        if (decoded.duration > 600) throw new Error('Для преобразования выбери фрагмент короче 10 минут.');
+        let audioBuffer = decoded;
+        if (decoded.sampleRate > 48000 || decoded.sampleRate < 8000) {
+          const targetRate = 44100;
+          const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * targetRate), targetRate);
+          const sourceNode = offline.createBufferSource();
+          sourceNode.buffer = decoded;
+          sourceNode.connect(offline.destination);
+          sourceNode.start(0);
+          audioBuffer = await offline.startRendering();
+        }
+        const sampleRate = audioBuffer.sampleRate;
+        if (sampleRate < 8000 || sampleRate > 48000) throw new Error('Не удалось привести частоту аудио к поддерживаемой.');
+        const channels = Math.min(2, Math.max(1, audioBuffer.numberOfChannels));
+        const encoder = new encoderLib.Mp3Encoder(channels, sampleRate, 128);
+        const left = audioBuffer.getChannelData(0);
+        const right = channels === 2 ? audioBuffer.getChannelData(1) : null;
+        const chunks = [];
+        const frameSize = 1152;
+        for (let offset = 0; offset < left.length; offset += frameSize) {
+          const end = Math.min(offset + frameSize, left.length);
+          const leftPcm = floatToPcm16(left.subarray(offset, end));
+          let encoded;
+          if (channels === 2) {
+            const rightPcm = floatToPcm16(right.subarray(offset, end));
+            encoded = encoder.encodeBuffer(leftPcm, rightPcm);
+          } else {
+            encoded = encoder.encodeBuffer(leftPcm);
+          }
+          if (encoded.length) chunks.push(new Uint8Array(encoded));
+          if (offset % (frameSize * 200) === 0) {
+            ringtoneStatus.textContent = 'Преобразуем в MP3… ' + Math.min(99, Math.round(offset / left.length * 100)) + '%';
+            await new Promise(resolve => setTimeout(resolve, 0));
+          }
+        }
+        const tail = encoder.flush();
+        if (tail.length) chunks.push(new Uint8Array(tail));
+        const mp3Blob = new Blob(chunks, { type: 'audio/mpeg' });
+        if (!mp3Blob.size) throw new Error('Не удалось создать MP3-файл.');
+        await saveRingtoneBlob(mp3Blob);
+        setRingtoneBlob(mp3Blob);
+        ringtoneStatus.textContent = 'Готово! Рингтон преобразован в MP3 · ' + (mp3Blob.size / (1024 * 1024)).toFixed(1) + ' МБ';
+        alert('Готово! Рингтон преобразован в MP3 и сохранён.');
+      } catch (error) {
+        console.error('Ошибка преобразования рингтона:', error);
+        ringtoneStatus.textContent = error.message || 'Не удалось преобразовать файл.';
+        alert('Не получилось преобразовать этот файл. Возможно, браузер не умеет читать его исходный аудиоформат.');
+      } finally {
+        if (audioContext) await audioContext.close().catch(() => {});
+        convertRingtoneButton.disabled = false;
+        playRingtoneButton.disabled = false;
+      }
+    });
+
 
     playRingtoneButton.addEventListener('click', () => {
       if (ringtoneAudio.paused) {
