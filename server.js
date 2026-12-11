@@ -208,12 +208,15 @@ app.post('/api/owner/claim', auth.httpAuth, async (req, res) => {
   }
   if (!previousAttempt || now - previousAttempt.startedAt >= 3600000) ownerClaimAttempts.set(attemptKey, { startedAt: now, count: 1 });
   else previousAttempt.count += 1;
-  const configuredCode = String(process.env.OWNER_SETUP_CODE || '');
-  const suppliedCode = String(req.body && req.body.code || '');
+  const configuredCode = auth.getOwnerSetupCode();
+  const suppliedCode = String(req.body && req.body.code || '').trim();
+  if (Buffer.byteLength(configuredCode) < 32) {
+    return res.status(503).json({ error: 'Сервер не видит OWNER_SETUP_CODE или ключ короче 32 байт. Проверь переменную в Render и перезапусти сервис.' });
+  }
   const left = Buffer.from(configuredCode);
   const right = Buffer.from(suppliedCode);
-  if (left.length < 32 || right.length !== left.length || !crypto.timingSafeEqual(left, right)) {
-    return res.status(403).json({ error: 'Код создателя не настроен или неверен. Настрой OWNER_SETUP_CODE в Render.' });
+  if (right.length !== left.length || !crypto.timingSafeEqual(left, right)) {
+    return res.status(403).json({ error: 'Ключ создателя получен сервером, но не совпадает. Проверь значение без лишних пробелов.' });
   }
   try {
     const current = await auth.pool.query("SELECT role FROM users WHERE uid=$1 AND is_active=true", [req.authUser.uid]);
