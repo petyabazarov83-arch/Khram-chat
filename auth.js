@@ -24,7 +24,15 @@ function createAuth({ app, io }) {
   }) : null;
   let jwtSecret = process.env.KHRAM_SESSION_SECRET || process.env.AUTH_JWT_SECRET || '';
   let jwtSecretSource = Buffer.byteLength(jwtSecret) >= 32 ? 'environment' : 'pending';
-  const getOwnerSetupCode = () => String(process.env.OWNER_SETUP_CODE || '').trim();
+  let ownerSetupCode = String(process.env.OWNER_SETUP_CODE || '').trim();
+  let ownerSetupCodeSource = ownerSetupCode ? 'environment' : 'pending';
+  const getOwnerSetupCode = () => ownerSetupCode;
+  async function clearOwnerSetupCode() {
+    if (ownerSetupCodeSource !== 'database') return;
+    await pool.query("DELETE FROM app_runtime_secrets WHERE secret_name='owner_setup_code'");
+    ownerSetupCode = '';
+    ownerSetupCodeSource = 'consumed';
+  }
   const testAccountCode = process.env.TEST_ACCOUNT_CODE || '';
   let jwtReady = typeof jwtSecret === 'string' && Buffer.byteLength(jwtSecret) >= 32;
   let passwordAuthEnabled = Boolean(pool && jwtReady);
@@ -38,8 +46,8 @@ function createAuth({ app, io }) {
       if (requireAuth) throw new Error('REQUIRE_AUTH включён, но DATABASE_URL не задан.');
       return;
     }
+    await pool.query('CREATE TABLE IF NOT EXISTS app_runtime_secrets (secret_name TEXT PRIMARY KEY, secret_value TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
     if (!jwtReady) {
-      await pool.query('CREATE TABLE IF NOT EXISTS app_runtime_secrets (secret_name TEXT PRIMARY KEY, secret_value TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
       const generatedSecret = crypto.randomBytes(48).toString('hex');
       await pool.query("INSERT INTO app_runtime_secrets (secret_name, secret_value) VALUES ('auth_jwt_secret', $1) ON CONFLICT (secret_name) DO NOTHING", [generatedSecret]);
       const secretResult = await pool.query("SELECT secret_value FROM app_runtime_secrets WHERE secret_name='auth_jwt_secret' LIMIT 1");
@@ -51,6 +59,20 @@ function createAuth({ app, io }) {
       sessionAuthEnabled = passwordAuthEnabled;
     }
     if (requireAuth && !jwtReady) throw new Error('Не удалось получить секрет авторизации из настроек или базы данных.');
+    if (!ownerSetupCode) {
+      const existingOwner = await pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1").catch(() => ({ rowCount: 0 }));
+      if (existingOwner.rowCount) {
+        await pool.query("DELETE FROM app_runtime_secrets WHERE secret_name='owner_setup_code'");
+        ownerSetupCodeSource = 'already-claimed';
+      } else {
+        const generatedOwnerCode = crypto.randomBytes(32).toString('base64url');
+        await pool.query("INSERT INTO app_runtime_secrets (secret_name, secret_value) VALUES ('owner_setup_code', $1) ON CONFLICT (secret_name) DO NOTHING", [generatedOwnerCode]);
+        const ownerCodeResult = await pool.query("SELECT secret_value FROM app_runtime_secrets WHERE secret_name='owner_setup_code' LIMIT 1");
+        ownerSetupCode = String(ownerCodeResult.rows[0] && ownerCodeResult.rows[0].secret_value || '').trim();
+        ownerSetupCodeSource = ownerSetupCode ? 'database' : 'pending';
+        if (ownerSetupCode) console.warn('[ХРАМ] Автоматический код создателя (хранится в PostgreSQL). Скопируйте его из приватных логов Render и не публикуйте:', ownerSetupCode);
+      }
+    }
     await pool.query(
       'CREATE TABLE IF NOT EXISTS users (' +
       'id BIGSERIAL PRIMARY KEY, uid TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, ' +
@@ -190,7 +212,8 @@ function createAuth({ app, io }) {
         jwtRelatedEnvKeys: Object.keys(process.env).filter(key => key.toUpperCase().includes('JWT')),
         ownerSetupCodePresent: getOwnerSetupCode().length > 0,
         ownerSetupCodeBytes: Buffer.byteLength(getOwnerSetupCode()),
-        ownerSetupCodeReady: Buffer.byteLength(getOwnerSetupCode()) >= 32
+        ownerSetupCodeReady: Buffer.byteLength(getOwnerSetupCode()) >= 32,
+        ownerSetupCodeSource
       }
     });
   });
@@ -226,6 +249,7 @@ function createAuth({ app, io }) {
         ['user-' + crypto.randomUUID(), username, usernameNorm, passwordHash, hashRecoveryCode(recoveryCode), phone || null, Boolean(phone && phoneSearchEnabled), role]
       );
       await pool.query('INSERT INTO auth_audit (actor_uid, action, target_uid) VALUES ($1,$2,$3)', [result.rows[0].uid, 'register', result.rows[0].uid]);
+      if (role === 'owner') await clearOwnerSetupCode();
       res.set('Cache-Control', 'no-store');
       return res.json({ token: signToken(result.rows[0]), user: publicUser(result.rows[0]), recoveryCode });
     } catch (error) {
@@ -394,7 +418,7 @@ function createAuth({ app, io }) {
     get passwordAuthEnabled() { return passwordAuthEnabled; },
     get sessionAuthEnabled() { return sessionAuthEnabled; },
     get testLoginEnabled() { return testLoginEnabled; },
-    pool, httpAuth, findContactsByPhones, findUserByUid, getOwnerSetupCode
+    pool, httpAuth, findContactsByPhones, findUserByUid, getOwnerSetupCode, clearOwnerSetupCode
   };
 }
 module.exports = { createAuth, normalizePhone };
