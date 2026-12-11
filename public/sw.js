@@ -23,6 +23,8 @@ self.addEventListener('push', event => {
       badge: payload.badge || '/favicon.svg',
       tag: payload.tag || 'khram-message',
       renotify: true,
+      silent: false,
+      vibrate: [120, 60, 120],
       data: payload.data || { url: '/' }
     });
   })());
