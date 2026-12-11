@@ -848,6 +848,7 @@ io.on('connection', (socket) => {
       const myGroups = await chatStore.getGroups(profile);
       for (const group of myGroups) socket.join(group.id);
       socket.emit('my-groups', myGroups);
+      socket.emit('active-group-calls', myGroups.filter(group => activeGroupCalls.has(group.id)).map(group => group.id));
       const myContacts = await chatStore.getContacts(profile);
       socket.emit('my-contacts', myContacts);
       broadcastOnlineUsers();
@@ -1043,7 +1044,7 @@ io.on('connection', (socket) => {
       const roster = activeGroupCalls.get(groupId);
       if (roster && roster.delete(memberUid)) {
         io.to(groupId).emit('group-call-peer-left', { groupId, uid: memberUid });
-        if (!roster.size) activeGroupCalls.delete(groupId);
+        if (!roster.size) { activeGroupCalls.delete(groupId); io.to(groupId).emit('group-call-ended', { groupId }); }
       }
       io.to(memberUid).emit('group-removed', { groupId });
       io.to(groupId).emit('group-updated', updated);
@@ -1205,7 +1206,9 @@ io.on('connection', (socket) => {
         return;
       }
       let roster = activeGroupCalls.get(groupId);
+      const isNewCall = !roster;
       if (!roster) { roster = new Set(); activeGroupCalls.set(groupId, roster); }
+      if (isNewCall) io.to(groupId).emit('group-call-started', { groupId });
       const isNewParticipant = !roster.has(socket.authUser.uid);
       const peers = Array.from(roster).filter(uid => uid !== socket.authUser.uid);
       roster.add(socket.authUser.uid);
@@ -1291,7 +1294,7 @@ io.on('connection', (socket) => {
     for (const [groupId, roster] of activeGroupCalls) {
       if (roster.delete(socket.authUser.uid)) {
         socket.to(groupId).emit('group-call-peer-left', { groupId, uid: socket.authUser.uid });
-        if (!roster.size) activeGroupCalls.delete(groupId);
+        if (!roster.size) { activeGroupCalls.delete(groupId); io.to(groupId).emit('group-call-ended', { groupId }); }
       }
     }
     broadcastOnlineUsers();
