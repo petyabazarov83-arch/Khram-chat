@@ -168,11 +168,43 @@ function createChatStore(pool, objectStorage = null) {
     } finally { client.release(); }
   }
 
+  async function getContacts(actor) {
+    if (!actor || !actor.uid) return [];
+    const result = await pool.query(
+      'WITH peer_ids AS (' +
+      ' SELECT contact_uid AS peer_uid FROM user_contacts WHERE user_uid=$1' +
+      ' UNION SELECT CASE WHEN sender_uid=$1 THEN target_uid ELSE sender_uid END AS peer_uid' +
+      ' FROM messages WHERE is_group=false AND ((sender_uid=$1 AND target_uid<>$1 AND target_uid<>\'bot-assistant\') OR (target_uid=$1 AND sender_uid<>$1 AND sender_uid<>\'bot-assistant\'))' +
+      ') SELECT u.uid,u.username AS name,u.avatar FROM peer_ids p JOIN users u ON u.uid=p.peer_uid' +
+      ' LEFT JOIN hidden_chats h ON h.user_uid=$1 AND h.chat_id=LEAST($1,p.peer_uid)||\'_\'||GREATEST($1,p.peer_uid)' +
+      ' WHERE p.peer_uid<>$1 AND h.chat_id IS NULL ORDER BY u.username',
+      [actor.uid]
+    );
+    return result.rows;
+  }
+
+  async function addContacts(actor, contactUids) {
+    if (!actor || !Array.isArray(contactUids)) return [];
+    const ids = [...new Set(contactUids.map(value => String(value || '').trim()).filter(value => value && value !== actor.uid && value.length <= 180))].slice(0, 500);
+    if (ids.length) {
+      await pool.query(
+        'INSERT INTO user_contacts (user_uid,contact_uid) SELECT $1,uid FROM users WHERE uid=ANY($2::text[]) AND uid<>$1 ON CONFLICT (user_uid,contact_uid) DO NOTHING',
+        [actor.uid, ids]
+      );
+    }
+    return getContacts(actor);
+  }
+
+  async function removeContact(actor, otherUid) {
+    if (!actor || !otherUid || otherUid === actor.uid) return;
+    await pool.query('DELETE FROM user_contacts WHERE user_uid=$1 AND contact_uid=$2', [actor.uid, String(otherUid)]);
+  }
+
   async function hideDirectChat(actor, otherUid) {
     if (!actor || !otherUid || otherUid === actor.uid) return;
     await pool.query('INSERT INTO hidden_chats (user_uid,chat_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [actor.uid, directChatId(actor.uid, otherUid)]);
   }
 
-  return { saveMessage, updateMessageStatus, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, deleteGroup, hideDirectChat, canSignalTarget };
+  return { saveMessage, updateMessageStatus, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, deleteGroup, hideDirectChat, canSignalTarget, getContacts, addContacts, removeContact };
 }
 module.exports = { createChatStore };
