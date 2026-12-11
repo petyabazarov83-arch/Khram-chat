@@ -59,20 +59,6 @@ function createAuth({ app, io }) {
       sessionAuthEnabled = passwordAuthEnabled;
     }
     if (requireAuth && !jwtReady) throw new Error('Не удалось получить секрет авторизации из настроек или базы данных.');
-    if (!ownerSetupCode) {
-      const existingOwner = await pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1").catch(() => ({ rowCount: 0 }));
-      if (existingOwner.rowCount) {
-        await pool.query("DELETE FROM app_runtime_secrets WHERE secret_name='owner_setup_code'");
-        ownerSetupCodeSource = 'already-claimed';
-      } else {
-        const generatedOwnerCode = crypto.randomBytes(32).toString('base64url');
-        await pool.query("INSERT INTO app_runtime_secrets (secret_name, secret_value) VALUES ('owner_setup_code', $1) ON CONFLICT (secret_name) DO NOTHING", [generatedOwnerCode]);
-        const ownerCodeResult = await pool.query("SELECT secret_value FROM app_runtime_secrets WHERE secret_name='owner_setup_code' LIMIT 1");
-        ownerSetupCode = String(ownerCodeResult.rows[0] && ownerCodeResult.rows[0].secret_value || '').trim();
-        ownerSetupCodeSource = ownerSetupCode ? 'database' : 'pending';
-        if (ownerSetupCode) console.warn('[ХРАМ] Автоматический код создателя (хранится в PostgreSQL). Скопируйте его из приватных логов Render и не публикуйте:', ownerSetupCode);
-      }
-    }
     await pool.query(
       'CREATE TABLE IF NOT EXISTS users (' +
       'id BIGSERIAL PRIMARY KEY, uid TEXT NOT NULL UNIQUE, phone TEXT UNIQUE, ' +
@@ -118,6 +104,20 @@ function createAuth({ app, io }) {
       + "CREATE UNIQUE INDEX IF NOT EXISTS chat_games_one_active ON chat_games (chat_id,is_group) WHERE status='active';"
       + "CREATE INDEX IF NOT EXISTS time_capsules_due ON time_capsules (open_at) WHERE status='pending';"
     );
+    if (!ownerSetupCode) {
+      const existingOwner = await pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1").catch(() => ({ rowCount: 0 }));
+      if (existingOwner.rowCount) {
+        await pool.query("DELETE FROM app_runtime_secrets WHERE secret_name='owner_setup_code'");
+        ownerSetupCodeSource = 'already-claimed';
+      } else {
+        const generatedOwnerCode = crypto.randomBytes(32).toString('base64url');
+        await pool.query("INSERT INTO app_runtime_secrets (secret_name, secret_value) VALUES ('owner_setup_code', $1) ON CONFLICT (secret_name) DO NOTHING", [generatedOwnerCode]);
+        const ownerCodeResult = await pool.query("SELECT secret_value FROM app_runtime_secrets WHERE secret_name='owner_setup_code' LIMIT 1");
+        ownerSetupCode = String(ownerCodeResult.rows[0] && ownerCodeResult.rows[0].secret_value || '').trim();
+        ownerSetupCodeSource = ownerSetupCode ? 'database' : 'pending';
+        if (ownerSetupCode) console.warn('[ХРАМ] Автоматический код создателя (хранится в PostgreSQL). Скопируйте его из приватных логов Render и не публикуйте:', ownerSetupCode);
+      }
+    }
   }
   function signToken(user) {
     const now = Math.floor(Date.now() / 1000);
