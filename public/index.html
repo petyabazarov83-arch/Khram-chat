@@ -2159,6 +2159,8 @@
         if (ringtoneObjectUrl) URL.revokeObjectURL(ringtoneObjectUrl);
         ringtoneObjectUrl = null;
         customRingtone = null;
+        ringtoneConversionSource = null;
+        convertRingtoneButton.style.display = 'none';
         ringtoneAudio = new Audio();
         ringtoneStatus.textContent = 'Стандартный рингтон';
         playRingtoneButton.textContent = '▶ Прослушать';
