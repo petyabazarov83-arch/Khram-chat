@@ -239,7 +239,7 @@ app.post('/api/moderation/block', auth.httpAuth, async (req, res) => {
   const targetUid = String(req.body && req.body.targetUid || '').trim();
   if (!targetUid || targetUid === req.authUser.uid || targetUid === 'bot-assistant' || targetUid.length > 180) return res.status(400).json({ error: 'Нельзя заблокировать этого пользователя.' });
   try {
-    const target = await auth.pool.query('SELECT uid FROM users WHERE uid=$1 AND is_active=true AND role<>'owner'', [targetUid]);
+    const target = await auth.pool.query("SELECT uid FROM users WHERE uid=$1 AND is_active=true AND role<>'owner'", [targetUid]);
     if (!target.rowCount) return res.status(404).json({ error: 'Пользователь не найден.' });
     await auth.pool.query('INSERT INTO user_blocks (blocker_uid,blocked_uid) VALUES ($1,$2) ON CONFLICT DO NOTHING', [req.authUser.uid,targetUid]);
     res.json({ blocked: true, targetUid });
