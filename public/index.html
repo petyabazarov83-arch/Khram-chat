@@ -1922,6 +1922,14 @@
     socket.on('connect', () => {
       socket.emit('register', myProfile);
     });
+    socket.on('user-blocked', data => {
+      const otherUid = String(data?.otherUid || '');
+      if (!otherUid) return;
+      if (currentChatUid === otherUid && !isCurrentGroup) {
+        refreshSafetyStatus(otherUid);
+        if (activeDirectCallTarget === otherUid && typeof endCall === 'function') endCall(false);
+      }
+    });
     socket.on('account-disabled', data => {
       alert(data?.message || 'Аккаунт отключён администрацией.');
       ['khram_token','khram_uid','khram_username','khram_avatar','khram_phone','khram_phone_search_enabled','khram_role'].forEach(key => localStorage.removeItem(key));
