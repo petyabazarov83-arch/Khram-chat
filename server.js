@@ -1235,7 +1235,7 @@ io.on('connection', (socket) => {
       const roster = activeGroupCalls.get(groupId);
       if (!roster || !roster.delete(socket.authUser.uid)) return;
       socket.to(groupId).emit('group-call-peer-left', { groupId, uid: socket.authUser.uid });
-      if (!roster.size) activeGroupCalls.delete(groupId);
+      if (!roster.size) { activeGroupCalls.delete(groupId); io.to(groupId).emit('group-call-ended', { groupId }); }
     } catch (error) {
       console.error('Не удалось отключить участника группового звонка:', error.message);
     }
