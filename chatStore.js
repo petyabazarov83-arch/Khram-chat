@@ -191,6 +191,10 @@ function createChatStore(pool, objectStorage = null) {
         'INSERT INTO user_contacts (user_uid,contact_uid) SELECT $1,uid FROM users WHERE uid=ANY($2::text[]) AND uid<>$1 ON CONFLICT (user_uid,contact_uid) DO NOTHING',
         [actor.uid, ids]
       );
+      await pool.query(
+        'DELETE FROM hidden_chats h USING users u WHERE h.user_uid=$1 AND u.uid=ANY($2::text[]) AND h.chat_id=LEAST($1,u.uid)||\'_\'||GREATEST($1,u.uid)',
+        [actor.uid, ids]
+      );
     }
     return getContacts(actor);
   }
