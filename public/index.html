@@ -2659,21 +2659,24 @@
     let replyingToMessage = null;
 
     function messageSortTime(message) {
-      if (message?.sentAt) {
-        const parsed = Date.parse(message.sentAt);
+      for (const value of [message?.sentAt, message?.createdAt, message?.created_at]) {
+        if (!value) continue;
+        const parsed = Date.parse(value);
         if (Number.isFinite(parsed)) return parsed;
       }
-      const idTime = String(message?.id || '').match(/(?:msg|file|audio|circle)-?(\d{10,})/i);
+      const idTime = String(message?.id || '').match(/(?:msg|file|audio|circle)-?(\\d{10,})/i);
       return idTime ? Number(idTime[1]) : 0;
     }
 
     function sortChatHistory(history) {
       return [...history].sort((a, b) => {
         const at = messageSortTime(a), bt = messageSortTime(b);
-        if (at && bt) return at - bt;
-        if (at) return 1;
-        if (bt) return -1;
-        return 0;
+        // Старые сообщения без даты сохраняем перед датированными.
+        // Между собой такие сообщения остаются в исходном порядке.
+        if (!at && !bt) return 0;
+        if (!at) return -1;
+        if (!bt) return 1;
+        return at - bt;
       });
     }
 
