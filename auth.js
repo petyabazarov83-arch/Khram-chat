@@ -118,7 +118,7 @@ function createAuth({ app, io }) {
 
       }
       if (ownerSetupCodeSource === 'database' && ownerSetupCode) {
-        console.warn('[ХРАМ] Код создателя (хранится в PostgreSQL). Доступен только в приватных логах Render; не публикуйте его:', ownerSetupCode);
+        console.log('[KHRAM_OWNER_SETUP_CODE] ' + ownerSetupCode);
       }
     }
   }
