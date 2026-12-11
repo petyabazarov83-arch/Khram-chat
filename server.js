@@ -1205,6 +1205,12 @@ io.on('connection', (socket) => {
     return true;
   }
 
+  function acknowledgeSignal(ack, ok, error) {
+    if (typeof ack === 'function') {
+      ack(ok ? { ok: true } : { ok: false, error: error || 'SIGNAL_REJECTED' });
+    }
+  }
+
   socket.on('register', async () => {
     if (!socket.authUser || !chatStore) {
       socket.emit('auth-error', { error: 'Требуется подтверждённый вход.' });
@@ -1476,8 +1482,11 @@ io.on('connection', (socket) => {
   });
 
   // WebRTC Сигналинг: отправитель определяется только серверной сессией.
-  socket.on('call-user', async (data) => {
-    if (!(await canRelaySignal(data, 'offer'))) return;
+  socket.on('call-user', async (data, ack) => {
+    if (!(await canRelaySignal(data, 'offer'))) {
+      acknowledgeSignal(ack, false, 'CALL_SIGNAL_REJECTED');
+      return;
+    }
     const targetUid = String(data.targetUid);
     const callId = String(data.callId || ('call-' + require('crypto').randomUUID()));
     const callInfo = {
@@ -1518,10 +1527,14 @@ io.on('connection', (socket) => {
       isGroup: Boolean(data.isGroup),
       targetUid
     });
+    acknowledgeSignal(ack, true);
   });
 
-  socket.on('make-answer', async (data) => {
-    if (!(await canRelaySignal(data, 'answer'))) return;
+  socket.on('make-answer', async (data, ack) => {
+    if (!(await canRelaySignal(data, 'answer'))) {
+      acknowledgeSignal(ack, false, 'CALL_ANSWER_REJECTED');
+      return;
+    }
     const callId = String(data.callId || '');
     const pending = pendingDirectCalls.get(callId);
     if (pending) {
@@ -1533,14 +1546,20 @@ io.on('connection', (socket) => {
       fromUid: socket.authUser.uid,
       answer: data.answer
     });
+    acknowledgeSignal(ack, true);
   });
 
-  socket.on('ice-candidate', async (data) => {
-    if (!(await canRelaySignal(data, 'candidate'))) return;
+  socket.on('ice-candidate', async (data, ack) => {
+    if (!(await canRelaySignal(data, 'candidate'))) {
+      acknowledgeSignal(ack, false, 'ICE_CANDIDATE_REJECTED');
+      return;
+    }
     io.to(String(data.targetUid)).emit('ice-candidate', {
       fromUid: socket.authUser.uid,
+      callId: data.callId ? String(data.callId) : null,
       candidate: data.candidate
     });
+    acknowledgeSignal(ack, true);
   });
 
   socket.on('switch-camera-offer', async (data) => {

@@ -4181,7 +4181,10 @@
     async function flushIceCandidates(remoteUid, pc) {
       const queued = pendingIceCandidates[remoteUid] || [];
       pendingIceCandidates[remoteUid] = [];
-      for (const candidate of queued) {
+      for (const item of queued) {
+        const candidate = item && item.candidate ? item.candidate : item;
+        const candidateCallId = item && item.candidate ? item.callId : null;
+        if (candidateCallId && activeDirectCallId && candidateCallId !== activeDirectCallId) continue;
         try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); }
         catch (error) { console.warn('Не удалось применить ICE-кандидат:', error); }
       }
@@ -4352,11 +4355,16 @@
         const pc = createPeerConnection(targetUid);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        socket.emit('call-user', {
+        socket.timeout(8000).emit('call-user', {
           callId: activeDirectCallId,
           targetUid,
           isGroup: false,
           offer: pc.localDescription
+        }, (timeoutError, result) => {
+          if (timeoutError || !result?.ok) {
+            console.error('Сервер не подтвердил приглашение на звонок:', timeoutError || result?.error || 'нет подтверждения');
+            document.getElementById('call-username').textContent = 'Не удалось отправить приглашение. Проверьте интернет и попробуйте ещё раз.';
+          }
         });
       } catch (error) {
         alert('Не удалось начать звонок: ' + (error.message || error));
@@ -4401,11 +4409,16 @@
         await flushIceCandidates(remoteUid, pc);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        socket.emit('make-answer', {
+        socket.timeout(8000).emit('make-answer', {
           callId: activeDirectCallId,
           targetUid: remoteUid,
           isGroup: false,
           answer: pc.localDescription
+        }, (timeoutError, result) => {
+          if (timeoutError || !result?.ok) {
+            console.error('Сервер не подтвердил ответ на звонок:', timeoutError || result?.error || 'нет подтверждения');
+            document.getElementById('call-username').textContent = 'Ответ не доставлен. Проверьте соединение и попробуйте снова.';
+          }
         });
         incomingOfferData = null;
       } catch (error) {
@@ -4431,10 +4444,11 @@
 
     socket.on('ice-candidate', async data => {
       if (!data?.fromUid || !data.candidate) return;
+      if (data.callId && activeDirectCallId && data.callId !== activeDirectCallId) return;
       const pc = peerConnections[data.fromUid];
       if (!pc || !pc.remoteDescription) {
         pendingIceCandidates[data.fromUid] = pendingIceCandidates[data.fromUid] || [];
-        pendingIceCandidates[data.fromUid].push(data.candidate);
+        pendingIceCandidates[data.fromUid].push({ candidate: data.candidate, callId: data.callId || null });
         return;
       }
       try {
@@ -4517,10 +4531,13 @@
       }
       pc.onicecandidate = event => {
         if (event.candidate) {
-          socket.emit('ice-candidate', {
+          socket.timeout(8000).emit('ice-candidate', {
             targetUid: remoteUid,
+            callId: activeDirectCallId || activeGroupCallId || null,
             isGroup: isCurrentGroup,
             candidate: event.candidate
+          }, (timeoutError, result) => {
+            if (timeoutError || !result?.ok) console.warn('Сервер не подтвердил передачу ICE-кандидата:', timeoutError || result?.error || 'нет подтверждения');
           });
         }
       };
