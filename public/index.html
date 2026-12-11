@@ -4357,6 +4357,11 @@
           targetUid,
           isGroup: false,
           offer: pc.localDescription
+        }, result => {
+          if (!result?.ok) {
+            console.error('Сервер не принял приглашение на звонок:', result?.error || 'нет подтверждения');
+            document.getElementById('call-username').textContent = 'Не удалось отправить приглашение. Попробуйте ещё раз.';
+          }
         });
       } catch (error) {
         alert('Не удалось начать звонок: ' + (error.message || error));
@@ -4406,6 +4411,11 @@
           targetUid: remoteUid,
           isGroup: false,
           answer: pc.localDescription
+        }, result => {
+          if (!result?.ok) {
+            console.error('Сервер не принял ответ на звонок:', result?.error || 'нет подтверждения');
+            document.getElementById('call-username').textContent = 'Ответ не доставлен. Проверьте соединение и попробуйте снова.';
+          }
         });
         incomingOfferData = null;
       } catch (error) {
@@ -4521,6 +4531,8 @@
             targetUid: remoteUid,
             isGroup: isCurrentGroup,
             candidate: event.candidate
+          }, result => {
+            if (!result?.ok) console.warn('Сервер не передал ICE-кандидат:', result?.error || 'нет подтверждения');
           });
         }
       };
