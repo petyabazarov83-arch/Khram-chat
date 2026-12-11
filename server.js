@@ -266,6 +266,8 @@ app.post('/api/moderation/block', auth.httpAuth, async (req, res) => {
     const target = await auth.pool.query("SELECT uid FROM users WHERE uid=$1 AND is_active=true AND role<>'owner'", [targetUid]);
     if (!target.rowCount) return res.status(404).json({ error: 'Пользователь не найден.' });
     await auth.pool.query('INSERT INTO user_blocks (blocker_uid,blocked_uid) VALUES ($1,$2) ON CONFLICT DO NOTHING', [req.authUser.uid,targetUid]);
+    io.to(targetUid).emit('user-blocked', { otherUid: req.authUser.uid });
+    io.to(req.authUser.uid).emit('user-blocked', { otherUid: targetUid });
     res.json({ blocked: true, targetUid });
   } catch (error) {
     console.error('Не удалось заблокировать пользователя:', error.message);
