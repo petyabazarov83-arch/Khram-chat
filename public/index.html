@@ -1279,6 +1279,13 @@
       <div id="messages"></div>
 
       <div id="controls">
+        <div id="reply-preview" hidden style="margin:0 0 8px;padding:8px 10px;border-left:3px solid var(--brand-color);background:var(--bg-main);border-radius:8px;align-items:center;gap:8px;">
+          <div style="min-width:0;flex:1;">
+            <div id="reply-preview-name" style="font-size:12px;color:var(--brand-color);font-weight:bold;"></div>
+            <div id="reply-preview-text" style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
+          </div>
+          <button type="button" id="reply-cancel-btn" class="btn-icon" aria-label="Отменить ответ">✕</button>
+        </div>
         <div class="input-row">
           <label class="btn-icon" title="Отправить любой файл (Zip, Документы, Картинки)">
             📎<input type="file" id="file-input" style="display:none;" accept="*/*">
@@ -1958,6 +1965,57 @@
     // Окно чата
     let currentChatUid = null;
     let isCurrentGroup = false;
+    let replyingToMessage = null;
+
+    function messageSortTime(message) {
+      if (message?.sentAt) {
+        const parsed = Date.parse(message.sentAt);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      const idTime = String(message?.id || '').match(/(?:msg|file|audio|circle)-?(\d{10,})/i);
+      return idTime ? Number(idTime[1]) : 0;
+    }
+
+    function sortChatHistory(history) {
+      return [...history].sort((a, b) => {
+        const at = messageSortTime(a), bt = messageSortTime(b);
+        if (at && bt) return at - bt;
+        if (at) return 1;
+        if (bt) return -1;
+        return 0;
+      });
+    }
+
+    function clearReplyTarget() {
+      replyingToMessage = null;
+      const preview = document.getElementById('reply-preview');
+      if (preview) preview.hidden = true;
+      const input = document.getElementById('input');
+      if (input) input.placeholder = 'Сообщение...';
+    }
+
+    window.replyToMessage = function(messageId) {
+      if (!currentChatUid) return;
+      const history = JSON.parse(localStorage.getItem(getHistoryKey(currentChatUid)) || '[]');
+      const original = history.find(item => item.id === messageId);
+      if (!original) return;
+      replyingToMessage = {
+        id: original.id,
+        senderUid: original.senderUid,
+        senderName: original.senderName || 'Пользователь',
+        content: String(original.content || (original.type === 'file' ? '📎 Файл' : original.type === 'audio' ? '🎤 Голосовое сообщение' : 'Сообщение')).slice(0, 500),
+        type: original.type || 'text'
+      };
+      document.getElementById('reply-preview-name').textContent = 'Ответ для: ' + replyingToMessage.senderName;
+      document.getElementById('reply-preview-text').textContent = replyingToMessage.content;
+      const preview = document.getElementById('reply-preview');
+      preview.hidden = false;
+      preview.style.display = 'flex';
+      document.getElementById('input').placeholder = 'Написать ответ...';
+      document.getElementById('input').focus();
+    };
+
+    document.getElementById('reply-cancel-btn').addEventListener('click', clearReplyTarget);
     window.khramGetCurrentChat = () => currentChatUid ? { uid: currentChatUid, isGroup: isCurrentGroup } : null;
     window.khramOpenChat = (uid) => {
       const group = myGroups.find(item => item.id === uid);
@@ -2022,7 +2080,7 @@
     function loadMessagesHistory(targetUid) {
       const messagesContainer = document.getElementById('messages');
       messagesContainer.innerHTML = '';
-      const history = JSON.parse(localStorage.getItem(getHistoryKey(targetUid)) || '[]');
+      const history = sortChatHistory(JSON.parse(localStorage.getItem(getHistoryKey(targetUid)) || '[]'));
       history.forEach(msg => appendMessageToUI(msg));
       messagesContainer.scrollTop = messagesContainer.scrollHeight;
     }
@@ -2037,7 +2095,8 @@
       } else {
         history.push(msg);
       }
-      localStorage.setItem(key, JSON.stringify(history));
+      const ordered = sortChatHistory(history);
+      localStorage.setItem(key, JSON.stringify(ordered));
     }
 
     function appendMessageToUI(msg) {
@@ -2076,27 +2135,40 @@
         }
       }
 
-      let actionsHTML = '';
-      if (isMine) {
-        actionsHTML = `
-          <div class="msg-actions">
-            ${msg.type === 'text' ? `<span class="msg-action-btn edit-btn" onclick="editMessage('${msg.id}')">✏️ Редактировать</span>` : ''}
-            <span class="msg-action-btn delete-btn" onclick="deleteMessage('${msg.id}')">🗑️ Удалить</span>
-          </div>
-        `;
-      }
+      const reply = msg.replyTo && typeof msg.replyTo === 'object' ? msg.replyTo : null;
+      const replyHTML = reply ? `
+        <div class="msg-reply-quote" onclick="jumpToMessage('${escapeHTML(reply.id || '')}')" style="margin:0 0 7px;padding:6px 8px;border-left:3px solid var(--brand-color);background:rgba(127,127,127,.12);border-radius:6px;cursor:pointer;">
+          <div style="font-size:11px;color:var(--brand-color);font-weight:bold;">${escapeHTML(reply.senderName || 'Пользователь')}</div>
+          <div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHTML(reply.content || 'Сообщение')}</div>
+        </div>` : '';
+      let actionsHTML = `
+        <div class="msg-actions">
+          <span class="msg-action-btn" onclick="replyToMessage('${escapeHTML(msg.id || '')}')">↩️ Ответить</span>
+          ${isMine && msg.type === 'text' ? `<span class="msg-action-btn edit-btn" onclick="editMessage('${escapeHTML(msg.id || '')}')">✏️ Редактировать</span>` : ''}
+          ${isMine ? `<span class="msg-action-btn delete-btn" onclick="deleteMessage('${escapeHTML(msg.id || '')}')">🗑️ Удалить</span>` : ''}
+        </div>`;
+      const displayTime = msg.sentAt && Number.isFinite(Date.parse(msg.sentAt))
+        ? new Date(msg.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : (msg.timestamp || '');
 
       msgDiv.innerHTML = `
         <div class="msg-header">
           <span>${escapeHTML(msg.senderName || 'Пользователь')} ${msg.edited ? '<small>(изм.)</small>' : ''}</span>
-          <span>${msg.timestamp || ''} ${isMine && msg.type !== 'call_event' ? `<small class="message-status" data-status-for="${escapeHTML(msg.id || '')}" style="color:var(--text-muted); margin-left:5px;">${msg.status === 'read' ? '✓✓ Прочитано' : msg.status === 'delivered' ? '✓✓ Доставлено' : '✓ Отправлено'}</small>` : ''}</span>
+          <span>${escapeHTML(displayTime)} ${isMine && msg.type !== 'call_event' ? `<small class="message-status" data-status-for="${escapeHTML(msg.id || '')}" style="color:var(--text-muted); margin-left:5px;">${msg.status === 'read' ? '✓✓ Прочитано' : msg.status === 'delivered' ? '✓✓ Доставлено' : '✓ Отправлено'}</small>` : ''}</span>
         </div>
+        ${replyHTML}
         ${contentHTML}
         ${actionsHTML}
       `;
 
       if (isNew) {
-        messagesContainer.appendChild(msgDiv);
+        const msgTime = messageSortTime(msg);
+        const later = Array.from(messagesContainer.children).find(element => {
+          const existing = JSON.parse(localStorage.getItem(getHistoryKey(currentChatUid)) || '[]').find(item => item.id === element.dataset.id);
+          const existingTime = messageSortTime(existing);
+          return msgTime && existingTime && existingTime > msgTime;
+        });
+        messagesContainer.insertBefore(msgDiv, later || null);
       }
       
       const circleEl = msgDiv.querySelector('.video-circle-container');
@@ -2113,8 +2185,16 @@
         imageEl.addEventListener('click', () => window.open(imageEl.src, '_blank', 'noopener'));
       }
 
-      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+      if (isNew || msg.id) messagesContainer.scrollTop = messagesContainer.scrollHeight;
     }
+
+    window.jumpToMessage = function(messageId) {
+      const target = document.querySelector(`#messages [data-id="${CSS.escape(messageId)}"]`);
+      if (!target) return;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.style.outline = '2px solid var(--brand-color)';
+      setTimeout(() => { target.style.outline = ''; }, 1200);
+    };
 
     // РЕДАКТИРОВАНИЕ И УДАЛЕНИЕ СООБЩЕНИЙ В ИНТЕРФЕЙСЕ
     window.editMessage = function(msgId) {
@@ -2246,7 +2326,9 @@
         isGroup: isCurrentGroup,
         type: 'text',
         content: text,
-        timestamp: timeStr
+        timestamp: timeStr,
+        sentAt: new Date().toISOString(),
+        replyTo: replyingToMessage ? { ...replyingToMessage } : null
       };
 
       appendMessageToUI(msgData);
@@ -2254,6 +2336,7 @@
       socket.emit('chat message', msgData);
       window.khramPlayInterfaceSound?.('send');
       input.value = '';
+      clearReplyTarget();
     }
 
     document.getElementById('send-btn').addEventListener('click', sendMessage);
