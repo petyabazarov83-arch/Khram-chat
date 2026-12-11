@@ -2869,8 +2869,8 @@
         const row = document.createElement('div');
         row.className = 'group-member-row';
         const avatar = member.avatar
-          ? `<img src="${escapeHTML(member.avatar)}" style="width:34px;height:34px;border-radius:50%;object-fit:cover;">`
-          : '<span style="width:34px;height:34px;border-radius:50%;background:var(--bg-main);display:grid;place-items:center;">👤</span>';
+          ? `<div class="chat-avatar" style="width:34px;height:34px;"><img src="${escapeHTML(member.avatar)}" style="width:100%;height:100%;object-fit:cover;"></div>`
+          : '<div class="chat-avatar" style="width:34px;height:34px;">👤</div>';
         const roleText = member.role === 'owner' ? 'Владелец' : member.role === 'admin' ? 'Администратор' : 'Участник';
         let actions = '';
         if (group.myRole === 'owner' && member.role !== 'owner') {
