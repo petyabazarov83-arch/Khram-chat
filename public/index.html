@@ -1989,7 +1989,10 @@
     function clearReplyTarget() {
       replyingToMessage = null;
       const preview = document.getElementById('reply-preview');
-      if (preview) preview.hidden = true;
+      if (preview) {
+        preview.hidden = true;
+        preview.style.display = 'none';
+      }
       const input = document.getElementById('input');
       if (input) input.placeholder = 'Сообщение...';
     }
