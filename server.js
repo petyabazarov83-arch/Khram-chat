@@ -848,10 +848,23 @@ io.on('connection', (socket) => {
       const myGroups = await chatStore.getGroups(profile);
       for (const group of myGroups) socket.join(group.id);
       socket.emit('my-groups', myGroups);
+      const myContacts = await chatStore.getContacts(profile);
+      socket.emit('my-contacts', myContacts);
       broadcastOnlineUsers();
     } catch (error) {
       console.error('Не удалось загрузить группы пользователя:', error.message);
       socket.emit('chat-error', { error: 'Не удалось загрузить список групп.' });
+    }
+  });
+
+  socket.on('save-contacts', async (contactUids) => {
+    if (!socket.authUser || !chatStore || !Array.isArray(contactUids)) return;
+    try {
+      const contacts = await chatStore.addContacts(socket.authUser, contactUids);
+      socket.emit('my-contacts', contacts);
+    } catch (error) {
+      console.warn('Не удалось синхронизировать контакты:', error.message);
+      socket.emit('chat-error', { error: 'Не удалось сохранить контакты на сервере.' });
     }
   });
 
@@ -1008,6 +1021,7 @@ io.on('connection', (socket) => {
         if (deleted) io.to(String(data.chatId)).emit('chat-deleted', { chatId: data.chatId, isGroup: true });
       } else {
         await chatStore.hideDirectChat(actor, String(data.chatId));
+        await chatStore.removeContact(actor, String(data.chatId));
         socket.emit('chat-deleted', { chatId: data.chatId, isGroup: false });
       }
     } catch (error) {
