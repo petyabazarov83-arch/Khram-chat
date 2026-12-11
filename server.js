@@ -390,13 +390,21 @@ app.post('/api/owner/users/:uid/disable', auth.httpAuth, requireOwner, async (re
     await client.query('DELETE FROM chat_board_items WHERE creator_uid=$1', [targetUid]);
     await client.query('DELETE FROM chat_chronicle WHERE creator_uid=$1', [targetUid]);
     await client.query('DELETE FROM chat_games WHERE host_uid=$1', [targetUid]);
-    await client.query("UPDATE messages SET payload=payload || jsonb_build_object('senderName','Удалённый пользователь','senderAvatar','') WHERE sender_uid=$1", [targetUid]);
+    const uploadedFiles = await client.query("SELECT payload->>'storageKey' AS storage_key FROM messages WHERE sender_uid=$1 AND payload ? 'storageKey'", [targetUid]);
+    await client.query("UPDATE messages SET payload=payload || jsonb_build_object('senderName','Удалённый пользователь','senderAvatar','') || CASE WHEN payload ? 'storageKey' THEN jsonb_build_object('fileUnavailable',true,'content','') ELSE '{}'::jsonb END WHERE sender_uid=$1", [targetUid]);
     await client.query(
       "UPDATE users SET is_active=false,deleted_at=NOW(),username='Удалённый пользователь',username_norm=NULL,password_hash=NULL,recovery_code_hash=NULL,phone=NULL,phone_search_enabled=false,avatar='',updated_at=NOW() WHERE uid=$1",
       [targetUid]
     );
     await client.query('INSERT INTO auth_audit (actor_uid,action,target_uid,details) VALUES ($1,\'account_disabled\',$2,$3::jsonb)', [req.authUser.uid,targetUid,JSON.stringify({ source: 'owner_moderation' })]);
     await client.query('COMMIT');
+    for (const file of uploadedFiles.rows) {
+      const storageKey = String(file.storage_key || '');
+      const filename = path.basename(storageKey);
+      if (storageKey.startsWith('uploads/') && filename === storageKey.slice('uploads/'.length) && /^[a-f0-9-]+(?:\\.[a-z0-9]{1,12})?$/i.test(filename)) {
+        await fs.promises.unlink(path.join(uploadDir, filename)).catch(() => {});
+      }
+    }
     io.emit('user-profile-updated', { uid: targetUid, username: 'Удалённый пользователь', avatar: '' });
     const sockets = await io.in(targetUid).fetchSockets();
     for (const connectedSocket of sockets) {
