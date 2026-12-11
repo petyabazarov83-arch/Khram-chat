@@ -143,6 +143,12 @@
     }
     .msg-action-btn { cursor: pointer; opacity: 0.7; transition: opacity 0.2s; }
     .msg-action-btn:hover { opacity: 1; color: var(--brand-color); }
+    .msg-reactions { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
+    .msg-reaction { border:1px solid var(--border-color); border-radius:999px; padding:3px 8px; background:rgba(127,127,127,.10); color:var(--text-main); font-size:13px; cursor:pointer; }
+    .msg-reaction.active { border-color:var(--brand-color); background:rgba(245,158,11,.16); }
+    .msg-reaction-picker { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
+    .msg-reaction-picker button { border:0; background:transparent; padding:3px 5px; font-size:16px; cursor:pointer; }
+
 
     .chat-media-img {
       max-width: 100%;
@@ -1345,6 +1351,8 @@
           <button class="btn-icon" id="record-audio-btn" title="Голосовое сообщение">🎤</button>
           <span id="audio-timer" class="rec-timer">00:00</span>
           <button class="btn-icon" id="record-circle-btn" title="Видеокружочек">⭕</button>
+          <button class="btn-icon" id="send-gif-btn" title="Отправить GIF">GIF</button>
+          <input id="gif-input" type="file" accept="image/gif,.gif" hidden />
           <input id="input" autocomplete="off" placeholder="Сообщение..." />
           <button class="btn-icon btn-send" id="send-btn">➔</button>
         </div>
@@ -2984,6 +2992,19 @@
           <div style="font-size:11px;color:var(--brand-color);font-weight:bold;">${escapeHTML(reply.senderName || 'Пользователь')}</div>
           <div style="font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHTML(reply.content || 'Сообщение')}</div>
         </div>` : '';
+      const reactionChoices = ['👍','❤️','😂','😮','😢','🔥'];
+      const reactions = Array.isArray(msg.reactions) ? msg.reactions : [];
+      const reactionsHTML = reactions.length
+        ? '<div class="msg-reactions">' + reactions.map(item => {
+            const users = Array.isArray(item.users) ? item.users : [];
+            const active = users.includes(myProfile.uid);
+            return '<button type="button" class="msg-reaction' + (active ? ' active' : '') +
+              '" onclick="toggleMessageReaction(\'' + escapeHTML(msg.id || '') + '\',\'' + item.emoji + '\')" aria-label="Реакция ' +
+              escapeHTML(item.emoji) + '">' + escapeHTML(item.emoji) + ' ' + users.length + '</button>';
+          }).join('') + '</div>' : '';
+      const reactionPickerHTML = '<div class="msg-reaction-picker">' + reactionChoices.map(emoji =>
+        '<button type="button" onclick="toggleMessageReaction(\'' + escapeHTML(msg.id || '') + '\',\'' + emoji + '\')" aria-label="Поставить реакцию ' + emoji + '">' + emoji + '</button>'
+      ).join('') + '</div>';
       let actionsHTML = `
         <div class="msg-actions">
           <span class="msg-action-btn" onclick="replyToMessage('${escapeHTML(msg.id || '')}')">↩️ Ответить</span>
@@ -3001,6 +3022,8 @@
         </div>
         ${replyHTML}
         ${contentHTML}
+        ${reactionsHTML}
+        ${reactionPickerHTML}
         ${actionsHTML}
       `;
 
@@ -3038,6 +3061,22 @@
       target.style.outline = '2px solid var(--brand-color)';
       setTimeout(() => { target.style.outline = ''; }, 1200);
     };
+
+    window.toggleMessageReaction = function(msgId, emoji) {
+      if (!currentChatUid || !msgId) return;
+      socket.emit('toggle-message-reaction', { msgId, emoji, targetUid: currentChatUid, isGroup: isCurrentGroup });
+    };
+
+    socket.on('message-reactions-updated', data => {
+      if (!data || !data.msgId || !data.chatId) return;
+      const key = getHistoryKey(data.chatId);
+      const history = JSON.parse(localStorage.getItem(key) || '[]');
+      const message = history.find(item => item.id === data.msgId);
+      if (!message) return;
+      message.reactions = Array.isArray(data.reactions) ? data.reactions : [];
+      localStorage.setItem(key, JSON.stringify(history));
+      if (currentChatUid === data.chatId) appendMessageToUI(message);
+    });
 
     // РЕДАКТИРОВАНИЕ И УДАЛЕНИЕ СООБЩЕНИЙ В ИНТЕРФЕЙСЕ
     window.editMessage = function(msgId) {
@@ -3224,6 +3263,44 @@
       }
       return result;
     }
+
+    document.getElementById('send-gif-btn').addEventListener('click', () => {
+      if (!currentChatUid) return alert('Сначала откройте чат.');
+      document.getElementById('gif-input').click();
+    });
+
+    document.getElementById('gif-input').addEventListener('change', async event => {
+      const file = event.target.files && event.target.files[0];
+      if (!file || !currentChatUid) return;
+      const targetUid = currentChatUid;
+      const targetIsGroup = isCurrentGroup;
+      if (file.type !== 'image/gif' && !/\.gif$/i.test(file.name)) {
+        alert('Выберите файл GIF.');
+        event.target.value = '';
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        alert('GIF слишком большой. Максимальный размер — 10 МБ.');
+        event.target.value = '';
+        return;
+      }
+      try {
+        const uploaded = await uploadFileToServer(file);
+        const now = new Date();
+        const msg = {
+          id: 'gif-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          senderUid: myProfile.uid, senderName: myProfile.username, targetUid, isGroup: targetIsGroup,
+          type: 'file', content: uploaded.url, storageKey: uploaded.storageKey || '',
+          fileName: file.name || 'animation.gif', fileType: 'image/gif', fileSize: file.size,
+          timestamp: now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0')
+        };
+        saveMessageToHistory(targetUid, msg);
+        if (currentChatUid === targetUid) appendMessageToUI(msg);
+        socket.emit('chat message', msg);
+      } catch (error) {
+        alert('Не удалось отправить GIF: ' + (error.message || error));
+      } finally { event.target.value = ''; }
+    });
 
     document.getElementById('file-input').addEventListener('change', async (e) => {
       const file = e.target.files[0];
