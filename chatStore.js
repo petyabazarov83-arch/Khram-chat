@@ -140,6 +140,66 @@ function createChatStore(pool, objectStorage = null) {
     finally { client.release(); }
     return { id: groupId, name, avatar, settings, members, ownerUid: actor.uid, myRole: 'owner' };
   }
+  function normalizeGroupSettings(value) {
+    const input = value && typeof value === 'object' ? value : {};
+    const pick = key => input[key] === 'all' ? 'all' : 'admins';
+    return { photo: pick('photo'), info: pick('info'), addMembers: pick('addMembers') };
+  }
+  async function getGroupDetails(actor, groupId) {
+    const result = await pool.query('SELECT g.id,g.name,g.owner_uid,g.avatar,g.settings,gm.role AS my_role FROM chat_groups g JOIN group_members gm ON gm.group_id=g.id AND gm.user_uid=$2 WHERE g.id=$1', [String(groupId), actor.uid]);
+    if (!result.rowCount) throw new Error('Группа не найдена или у вас нет доступа.');
+    const group = result.rows[0];
+    const members = await pool.query("SELECT u.uid,u.username AS name,u.avatar,gm.role FROM group_members gm JOIN users u ON u.uid=gm.user_uid WHERE gm.group_id=$1 ORDER BY CASE gm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,u.username", [group.id]);
+    return { id: group.id, name: group.name, ownerUid: group.owner_uid, avatar: group.avatar || '', settings: normalizeGroupSettings(group.settings), myRole: group.my_role, members: members.rows };
+  }
+  async function addGroupMembers(actor, groupId, memberUids) {
+    const details = await getGroupDetails(actor, groupId);
+    if (!['owner','admin'].includes(details.myRole) && details.settings.addMembers !== 'all') throw new Error('Добавлять участников могут только администраторы.');
+    const ids = [...new Set((Array.isArray(memberUids) ? memberUids : []).map(String).filter(uid => uid && uid !== actor.uid))].slice(0,100);
+    if (ids.length) {
+      const found = await pool.query('SELECT uid FROM users WHERE uid=ANY($1::text[])', [ids]);
+      if (found.rowCount !== ids.length) throw new Error('Некоторые пользователи не найдены.');
+      await pool.query("INSERT INTO group_members (group_id,user_uid,role) SELECT $1,uid,'member' FROM users WHERE uid=ANY($2::text[]) ON CONFLICT (group_id,user_uid) DO NOTHING", [groupId, ids]);
+    }
+    return getGroupDetails(actor, groupId);
+  }
+  async function removeGroupMember(actor, groupId, memberUid) {
+    const details = await getGroupDetails(actor, groupId);
+    const target = details.members.find(member => member.uid === String(memberUid));
+    if (!target || target.role === 'owner') throw new Error('Нельзя удалить владельца или неизвестного участника.');
+    if (!(details.myRole === 'owner' || (details.myRole === 'admin' && target.role === 'member'))) throw new Error('Недостаточно прав для удаления этого участника.');
+    await pool.query('DELETE FROM group_members WHERE group_id=$1 AND user_uid=$2', [groupId, String(memberUid)]);
+    return getGroupDetails(actor, groupId);
+  }
+  async function setGroupAdmin(actor, groupId, memberUid, isAdmin) {
+    const details = await getGroupDetails(actor, groupId);
+    if (details.myRole !== 'owner') throw new Error('Назначать администраторов может только владелец.');
+    const target = details.members.find(member => member.uid === String(memberUid));
+    if (!target || target.role === 'owner') throw new Error('Нельзя изменить роль этого участника.');
+    await pool.query('UPDATE group_members SET role=$1 WHERE group_id=$2 AND user_uid=$3', [isAdmin ? 'admin' : 'member', groupId, String(memberUid)]);
+    return getGroupDetails(actor, groupId);
+  }
+  async function updateGroup(actor, groupId, data) {
+    const details = await getGroupDetails(actor, groupId);
+    const input = data && typeof data === 'object' ? data : {};
+    let name = details.name, avatar = details.avatar, settings = details.settings;
+    if (Object.prototype.hasOwnProperty.call(input, 'avatar')) {
+      if (!['owner','admin'].includes(details.myRole) && details.settings.photo !== 'all') throw new Error('Менять фотографию группы могут только администраторы.');
+      avatar = String(input.avatar || '');
+      if (avatar.length > 250000 || (avatar && !/^data:image\/(png|jpeg|webp|gif);base64,/.test(avatar))) throw new Error('Недопустимый формат фотографии группы.');
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'name')) {
+      if (!['owner','admin'].includes(details.myRole) && details.settings.info !== 'all') throw new Error('Менять название группы могут только администраторы.');
+      name = String(input.name || '').trim().slice(0,80);
+      if (!name) throw new Error('Название группы не может быть пустым.');
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'settings')) {
+      if (details.myRole !== 'owner') throw new Error('Настройки прав группы может менять только владелец.');
+      settings = normalizeGroupSettings(input.settings);
+    }
+    await pool.query('UPDATE chat_groups SET name=$2,avatar=$3,settings=$4::jsonb WHERE id=$1', [groupId,name,avatar,JSON.stringify(settings)]);
+    return getGroupDetails(actor, groupId);
+  }
   async function canSignalTarget(actor, targetUid) {
     if (!actor || !targetUid || typeof targetUid !== 'string' || targetUid.length > 180 || targetUid === actor.uid) return false;
     const result = await pool.query('SELECT 1 FROM users WHERE uid=$1 LIMIT 1', [targetUid]);
