@@ -70,6 +70,9 @@ function createAuth({ app, io }) {
       "details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());" +
       "CREATE TABLE IF NOT EXISTS chat_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_uid TEXT NOT NULL REFERENCES users(uid), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());" +
       "CREATE TABLE IF NOT EXISTS group_members (group_id TEXT NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE, user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT 'member', PRIMARY KEY (group_id,user_uid));" +
+      "ALTER TABLE chat_groups ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT '';" +
+      "ALTER TABLE chat_groups ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '{\"photo\":\"admins\",\"info\":\"admins\",\"addMembers\":\"admins\"}'::jsonb;" +
+      "CREATE INDEX IF NOT EXISTS group_members_user ON group_members (user_uid,group_id);" +
       "CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_uid TEXT NOT NULL REFERENCES users(uid), target_uid TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT false, payload JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), edited_at TIMESTAMPTZ);" +
       "CREATE INDEX IF NOT EXISTS messages_chat_created ON messages (chat_id,created_at);" +
       "CREATE TABLE IF NOT EXISTS hidden_chats (user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, chat_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_uid,chat_id));CREATE TABLE IF NOT EXISTS user_contacts (user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, contact_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_uid,contact_uid), CHECK (user_uid <> contact_uid));CREATE INDEX IF NOT EXISTS user_contacts_contact ON user_contacts (contact_uid);"
