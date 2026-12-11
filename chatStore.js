@@ -26,7 +26,8 @@ function createChatStore(pool, objectStorage = null) {
       targetUid,
       isGroup,
       status: message.type === 'call_event' ? undefined : (message.status || 'sent'),
-      timestamp: typeof message.timestamp === 'string' ? message.timestamp.slice(0, 8) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      timestamp: typeof message.timestamp === 'string' ? message.timestamp.slice(0, 8) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      sentAt: new Date().toISOString()
     };
     if (payload.storageKey) {
       if (!objectStorage || !/^uploads\/[a-f0-9-]+[.a-z0-9]*$/i.test(payload.storageKey)) throw new Error('Файл не привязан к постоянному хранилищу.');
@@ -77,8 +78,11 @@ function createChatStore(pool, objectStorage = null) {
       const hidden = await pool.query('SELECT 1 FROM hidden_chats WHERE user_uid=$1 AND chat_id=$2', [actor.uid, chatId]);
       if (hidden.rowCount) return [];
     }
-    const result = await pool.query('SELECT payload FROM messages WHERE chat_id=$1 ORDER BY created_at DESC LIMIT 500', [chatId]);
-    const messages = result.rows.reverse().map(row => row.payload);
+    const result = await pool.query('SELECT payload, created_at FROM messages WHERE chat_id=$1 ORDER BY created_at ASC LIMIT 500', [chatId]);
+    const messages = result.rows.map(row => ({
+      ...row.payload,
+      sentAt: row.payload.sentAt || (row.created_at instanceof Date ? row.created_at.toISOString() : new Date(row.created_at).toISOString())
+    }));
     if (objectStorage) {
       for (const message of messages) {
         if (message && message.storageKey) {
