@@ -62,12 +62,18 @@ function createAuth({ app, io }) {
       'ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;' +
       'ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_code_hash TEXT;' +
       'ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_search_enabled BOOLEAN NOT NULL DEFAULT false;' +
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;' +
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;' +
       "CREATE UNIQUE INDEX IF NOT EXISTS users_single_owner ON users (role) WHERE role = 'owner';" +
       'CREATE UNIQUE INDEX IF NOT EXISTS users_username_norm_unique ON users (username_norm) WHERE username_norm IS NOT NULL;' +
       'CREATE INDEX IF NOT EXISTS users_phone_search ON users (phone) WHERE phone_search_enabled = true;' +
       'CREATE TABLE IF NOT EXISTS auth_audit (' +
       'id BIGSERIAL PRIMARY KEY, actor_uid TEXT, action TEXT NOT NULL, target_uid TEXT, ' +
       "details JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());" +
+      "CREATE TABLE IF NOT EXISTS user_blocks (blocker_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, blocked_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (blocker_uid,blocked_uid), CHECK (blocker_uid <> blocked_uid));" +
+      "CREATE INDEX IF NOT EXISTS user_blocks_blocked ON user_blocks (blocked_uid);" +
+      "CREATE TABLE IF NOT EXISTS user_reports (id BIGSERIAL PRIMARY KEY, reporter_uid TEXT NOT NULL REFERENCES users(uid), target_uid TEXT NOT NULL REFERENCES users(uid), category TEXT NOT NULL, details TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','reviewing','resolved','dismissed')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reviewed_at TIMESTAMPTZ, reviewed_by TEXT REFERENCES users(uid), CHECK (reporter_uid <> target_uid));" +
+      "CREATE INDEX IF NOT EXISTS user_reports_status_created ON user_reports (status,created_at DESC);" +
       "CREATE TABLE IF NOT EXISTS chat_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_uid TEXT NOT NULL REFERENCES users(uid), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());" +
       "CREATE TABLE IF NOT EXISTS group_members (group_id TEXT NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE, user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT 'member', PRIMARY KEY (group_id,user_uid));" +
       "ALTER TABLE chat_groups ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT '';" +
@@ -115,7 +121,8 @@ function createAuth({ app, io }) {
     return {
       uid: row.uid, username: row.username, avatar: row.avatar || '',
       phone: row.phone || '', phoneSearchEnabled: Boolean(row.phone_search_enabled),
-      role: row.role
+      role: row.role,
+      isActive: row.is_active !== false
     };
   }
   async function issueSession(res, row, extra = {}) {
@@ -233,7 +240,7 @@ function createAuth({ app, io }) {
     try {
       const result = await pool.query('SELECT * FROM users WHERE username_norm=$1 LIMIT 1', [usernameNorm]);
       const row = result.rows[0];
-      if (!row || !row.password_hash || !(await verifyPassword(password, row.password_hash))) {
+      if (!row || row.is_active === false || !row.password_hash || !(await verifyPassword(password, row.password_hash))) {
         return res.status(401).json({ error: 'Неверный логин или пароль.' });
       }
       return issueSession(res, row);
@@ -253,7 +260,7 @@ function createAuth({ app, io }) {
     try {
       const result = await pool.query('SELECT * FROM users WHERE username_norm=$1 LIMIT 1', [usernameNorm]);
       const row = result.rows[0];
-      if (!row || !row.recovery_code_hash || !safeEqual(hashRecoveryCode(recoveryCode), row.recovery_code_hash)) {
+      if (!row || row.is_active === false || !row.recovery_code_hash || !safeEqual(hashRecoveryCode(recoveryCode), row.recovery_code_hash)) {
         return res.status(401).json({ error: 'Неверный логин или резервный код.' });
       }
       const nextRecoveryCode = newRecoveryCode();
@@ -293,7 +300,7 @@ function createAuth({ app, io }) {
     if (!payload) return res.status(401).json({ error: 'Сессия недействительна.' });
     try {
       const result = await pool.query('SELECT * FROM users WHERE uid=$1', [payload.sub]);
-      if (!result.rows[0]) return res.status(401).json({ error: 'Аккаунт не найден.' });
+      if (!result.rows[0] || result.rows[0].is_active === false) return res.status(401).json({ error: 'Аккаунт не найден или отключён администрацией.' });
       res.set('Cache-Control', 'no-store');
       res.json({ user: publicUser(result.rows[0]) });
     } catch { res.status(500).json({ error: 'Не удалось загрузить профиль.' }); }
@@ -305,7 +312,7 @@ function createAuth({ app, io }) {
     if (!payload) return res.status(401).json({ error: 'Требуется вход.' });
     try {
       const result = await pool.query('SELECT * FROM users WHERE uid=$1', [payload.sub]);
-      if (!result.rows[0]) return res.status(401).json({ error: 'Аккаунт не найден.' });
+      if (!result.rows[0] || result.rows[0].is_active === false) return res.status(403).json({ error: 'Аккаунт отключён администрацией.' });
       req.authUser = publicUser(result.rows[0]);
       next();
     } catch { res.status(500).json({ error: 'Не удалось проверить сессию.' }); }
@@ -343,7 +350,7 @@ function createAuth({ app, io }) {
     }
     if (targetUid === actor.uid) return null;
     const result = await pool.query(
-      'SELECT uid,username,avatar FROM users WHERE uid=$1 AND uid<>$2 LIMIT 1',
+      'SELECT uid,username,avatar FROM users WHERE uid=$1 AND uid<>$2 AND is_active=true LIMIT 1',
       [targetUid, actor.uid]
     );
     const row = result.rows[0];
@@ -358,7 +365,7 @@ function createAuth({ app, io }) {
     const normalized = Array.from(new Set(phones.slice(0, 500).map(normalizePhone).filter(phone => /^\+[1-9]\d{7,14}$/.test(phone)))).slice(0, 200);
     if (!normalized.length) return [];
     const result = await pool.query(
-      'SELECT uid,username,avatar FROM users WHERE phone = ANY($1::text[]) AND phone_search_enabled = true AND uid <> $2 LIMIT 200',
+      'SELECT uid,username,avatar FROM users WHERE phone = ANY($1::text[]) AND phone_search_enabled = true AND is_active=true AND uid <> $2 LIMIT 200',
       [normalized, actor.uid]
     );
     return result.rows.map(row => ({ uid: row.uid, name: row.username, avatar: row.avatar || '' }));
@@ -370,7 +377,7 @@ function createAuth({ app, io }) {
     if (!payload) return next(new Error('AUTH_REQUIRED'));
     try {
       const result = await pool.query('SELECT * FROM users WHERE uid=$1', [payload.sub]);
-      if (!result.rows[0]) return next(new Error('AUTH_REQUIRED'));
+      if (!result.rows[0] || result.rows[0].is_active === false) return next(new Error('ACCOUNT_DISABLED'));
       socket.authUser = publicUser(result.rows[0]);
       socket.userData = socket.authUser;
       next();
