@@ -57,6 +57,10 @@ app.get('/uploads/:filename', (req, res) => {
   });
 });
 
+app.get('/vendor/lame.min.js', (req, res) => {
+  res.sendFile(require.resolve('lamejs'));
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ICE-конфигурация для WebRTC. TURN подключается через переменные окружения сервера.
