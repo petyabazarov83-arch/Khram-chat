@@ -1896,6 +1896,32 @@
     // КОНТАКТЫ И ПОИСК
     let contacts = JSON.parse(localStorage.getItem('khram_contacts_' + myProfile.uid) || '[]');
     let myGroups = JSON.parse(localStorage.getItem('khram_groups_' + myProfile.uid) || '[]');
+
+    function saveContactsLocallyAndSync() {
+      localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
+      if (socket.connected) socket.emit('save-contacts', contacts.map(contact => contact.uid).filter(Boolean));
+    }
+
+    socket.on('my-contacts', (serverContacts) => {
+      if (!Array.isArray(serverContacts)) return;
+      const serverIds = new Set(serverContacts.map(contact => contact.uid));
+      let needsMigration = false;
+      serverContacts.forEach(serverContact => {
+        const existing = contacts.find(contact => contact.uid === serverContact.uid);
+        if (existing) {
+          existing.name = serverContact.name || existing.name;
+          existing.avatar = serverContact.avatar || existing.avatar || '';
+        } else {
+          contacts.push({ uid: serverContact.uid, name: serverContact.name || 'Пользователь', avatar: serverContact.avatar || '' });
+        }
+      });
+      if (contacts.some(contact => contact.uid && !serverIds.has(contact.uid))) needsMigration = true;
+      localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
+      renderContacts();
+      // Однократно переносим старые локальные контакты на сервер.
+      if (needsMigration) socket.emit('save-contacts', contacts.map(contact => contact.uid).filter(Boolean));
+    });
+
     socket.on('my-groups', (serverGroups) => {
       if (!Array.isArray(serverGroups)) return;
       myGroups = serverGroups;
@@ -1968,7 +1994,7 @@
       } else {
         contacts.push({ uid: user.uid, name: user.name, avatar: user.avatar });
       }
-      localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
+      saveContactsLocallyAndSync();
       renderContacts();
       contactSearchStatus.textContent = 'Пользователь найден и добавлен в контакты.';
       setTimeout(closeContactSearch, 900);
@@ -2028,7 +2054,7 @@
           }
         }
       });
-      localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
+      saveContactsLocallyAndSync();
       renderContacts();
       contactSearchStatus.textContent = newCount > 0 ? 'Найдено новых пользователей: ' + newCount + '.' : 'Поиск завершён. Совпадений нет.';
       setTimeout(closeContactSearch, 1300);
@@ -2569,7 +2595,7 @@
             name: msg.senderName || 'Пользователь',
             avatar: ''
           });
-          localStorage.setItem('khram_contacts_' + myProfile.uid, JSON.stringify(contacts));
+          saveContactsLocallyAndSync();
           renderContacts();
         }
       }
