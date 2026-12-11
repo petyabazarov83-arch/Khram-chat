@@ -300,6 +300,28 @@ app.post('/api/moderation/report', auth.httpAuth, async (req, res) => {
       'INSERT INTO user_reports (reporter_uid,target_uid,category,details) VALUES ($1,$2,$3,$4) RETURNING id,created_at',
       [req.authUser.uid,targetUid,category,details]
     );
+    try {
+      if (pushVapidKeys) {
+        const ownerSubscriptions = await auth.pool.query(
+          "SELECT ps.subscription FROM push_subscriptions ps JOIN users u ON u.uid=ps.user_uid WHERE u.role='owner' AND u.is_active=true"
+        );
+        await Promise.all(ownerSubscriptions.rows.map(row =>
+          webPush.sendNotification(row.subscription, JSON.stringify({
+            title: 'Храм · новая жалоба',
+            body: 'В панели создателя появилась новая жалоба.',
+            tag: 'khram-moderation-report',
+            url: '/'
+          })).catch(error => {
+            if (error.statusCode === 404 || error.statusCode === 410) {
+              const endpoint = row.subscription && row.subscription.endpoint;
+              if (endpoint) return auth.pool.query('DELETE FROM push_subscriptions WHERE endpoint=$1', [endpoint]);
+            }
+          })
+        ));
+      }
+    } catch (notifyError) {
+      console.warn('Не удалось уведомить создателя о жалобе:', notifyError.message);
+    }
     res.status(201).json({ submitted: true, reportId: result.rows[0].id });
   } catch (error) {
     console.error('Не удалось отправить жалобу:', error.message);
