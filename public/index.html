@@ -3576,6 +3576,46 @@
 
     let activeGroupCallId = null;
     let incomingGroupCallId = null;
+    const activeGroupCallsForMe = new Set();
+
+    function updateJoinGroupCallButton() {
+      const button = document.getElementById('join-group-call-btn');
+      if (!button) return;
+      button.style.display = currentChatUid && isCurrentGroup && activeGroupCallsForMe.has(currentChatUid) && activeGroupCallId !== currentChatUid
+        ? 'inline-flex' : 'none';
+    }
+
+    socket.on('active-group-calls', groupIds => {
+      activeGroupCallsForMe.clear();
+      (Array.isArray(groupIds) ? groupIds : []).forEach(id => activeGroupCallsForMe.add(id));
+      updateJoinGroupCallButton();
+    });
+    socket.on('group-call-started', data => {
+      if (!data?.groupId) return;
+      activeGroupCallsForMe.add(data.groupId);
+      updateJoinGroupCallButton();
+    });
+    socket.on('group-call-ended', data => {
+      if (!data?.groupId) return;
+      activeGroupCallsForMe.delete(data.groupId);
+      updateJoinGroupCallButton();
+    });
+
+    async function joinGroupCall(groupId) {
+      if (!groupId || activeGroupCallId) return;
+      await initLocalStream();
+      activeGroupCallId = groupId;
+      incomingGroupCallId = null;
+      callModal.classList.add('active');
+      acceptCallBtn.style.display = 'none';
+      socket.emit('group-call-join', { groupId });
+      updateJoinGroupCallButton();
+    }
+
+    document.getElementById('join-group-call-btn').addEventListener('click', async () => {
+      try { await joinGroupCall(currentChatUid); }
+      catch (error) { alert(error.message || 'Не удалось подключиться к групповому звонку.'); }
+    });
     let activeDirectCallId = null;
     let activeDirectCallTarget = null;
     let activeCallDisplayName = 'Собеседник';
@@ -3671,6 +3711,8 @@
         if (typeof window.khramOpenChat === 'function') window.khramOpenChat(data.groupId);
       }
       incomingGroupCallId = data.groupId;
+      activeGroupCallsForMe.add(data.groupId);
+      updateJoinGroupCallButton();
       document.getElementById('call-username').textContent = 'Групповой звонок: ' + (data.fromName || 'участник');
       acceptCallBtn.style.display = 'flex';
       callModal.classList.add('active');
@@ -3683,15 +3725,13 @@
     document.getElementById('start-call-btn').addEventListener('click', async () => {
       if (!currentChatUid) return;
       try {
+        if (isCurrentGroup) {
+          await joinGroupCall(currentChatUid);
+          return;
+        }
         await initLocalStream();
         callModal.classList.add('active');
         acceptCallBtn.style.display = 'none';
-        if (isCurrentGroup) {
-          activeGroupCallId = currentChatUid;
-          incomingGroupCallId = null;
-          socket.emit('group-call-join', { groupId: activeGroupCallId });
-          return;
-        }
         const targetUid = currentChatUid;
         activeDirectCallId = 'call-' + (window.crypto?.randomUUID?.() || (Date.now() + '-' + Math.random().toString(36).slice(2)));
         activeDirectCallTarget = targetUid;
@@ -3734,10 +3774,8 @@
       try {
         await initLocalStream();
         if (incomingGroupCallId) {
-          activeGroupCallId = incomingGroupCallId;
-          incomingGroupCallId = null;
-          callModal.classList.add('active');
-          socket.emit('group-call-join', { groupId: activeGroupCallId });
+          const groupId = incomingGroupCallId;
+          await joinGroupCall(groupId);
           return;
         }
         if (!incomingOfferData) return;
@@ -3829,6 +3867,7 @@
       if (activeGroupCallId) {
         if (notifyPeer) socket.emit('group-call-leave', { groupId: activeGroupCallId });
         activeGroupCallId = null;
+        updateJoinGroupCallButton();
       } else if (notifyPeer && activeDirectCallTarget) {
         socket.emit('end-call', {
           callId: activeDirectCallId,
