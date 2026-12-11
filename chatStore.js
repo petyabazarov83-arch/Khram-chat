@@ -14,8 +14,10 @@ function createChatStore(pool, objectStorage = null) {
       const membership = await pool.query('SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2', [targetUid, actor.uid]);
       if (!membership.rowCount) throw new Error('Вы не состоите в этой группе.');
     } else if (targetUid !== 'bot-assistant') {
-      const recipient = await pool.query('SELECT 1 FROM users WHERE uid=$1', [targetUid]);
-      if (!recipient.rowCount) throw new Error('Получатель не найден.');
+      const recipient = await pool.query('SELECT 1 FROM users WHERE uid=$1 AND is_active=true', [targetUid]);
+      if (!recipient.rowCount) throw new Error('Получатель не найден или аккаунт отключён.');
+      const blocked = await pool.query('SELECT 1 FROM user_blocks WHERE (blocker_uid=$1 AND blocked_uid=$2) OR (blocker_uid=$2 AND blocked_uid=$1) LIMIT 1', [actor.uid, targetUid]);
+      if (blocked.rowCount) throw new Error('Нельзя отправить сообщение: один из пользователей заблокировал другого.');
     }
     const chatId = isGroup ? targetUid : directChatId(actor.uid, targetUid);
     const payload = {
@@ -202,8 +204,10 @@ function createChatStore(pool, objectStorage = null) {
   }
   async function canSignalTarget(actor, targetUid) {
     if (!actor || !targetUid || typeof targetUid !== 'string' || targetUid.length > 180 || targetUid === actor.uid) return false;
-    const result = await pool.query('SELECT 1 FROM users WHERE uid=$1 LIMIT 1', [targetUid]);
-    return result.rowCount > 0;
+    const result = await pool.query('SELECT 1 FROM users WHERE uid=$1 AND is_active=true LIMIT 1', [targetUid]);
+    if (!result.rowCount) return false;
+    const blocked = await pool.query('SELECT 1 FROM user_blocks WHERE (blocker_uid=$1 AND blocked_uid=$2) OR (blocker_uid=$2 AND blocked_uid=$1) LIMIT 1', [actor.uid, targetUid]);
+    return blocked.rowCount === 0;
   }
 
   async function getGroups(actor) {
