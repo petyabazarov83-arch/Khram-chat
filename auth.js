@@ -146,6 +146,7 @@ function createAuth({ app, io }) {
       + "CREATE UNIQUE INDEX IF NOT EXISTS chat_games_one_active ON chat_games (chat_id,is_group) WHERE status='active';"
       + "CREATE INDEX IF NOT EXISTS time_capsules_due ON time_capsules (open_at) WHERE status='pending';"
     );
+    await pool.query("CREATE TABLE IF NOT EXISTS owner_helpers (user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE, assigned_by TEXT NOT NULL REFERENCES users(uid), active BOOLEAN NOT NULL DEFAULT true, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), revoked_at TIMESTAMPTZ); CREATE INDEX IF NOT EXISTS owner_helpers_active ON owner_helpers (active,user_uid);");
     if (!ownerSetupCode && !ownerSetupCodeEnv.configured) {
       const existingOwner = await pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1").catch(() => ({ rowCount: 0 }));
       if (existingOwner.rowCount) {
