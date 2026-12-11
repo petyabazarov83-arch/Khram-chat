@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Храм</title>
   <meta name="theme-color" content="#0b0e14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.svg">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -1245,6 +1247,16 @@
         </label>
         <div style="font-size:12px;color:var(--text-muted)">На iPhone звук включается после первого нажатия на экран. Настройка сохраняется на этом устройстве.</div>
 
+
+        <h3>🔔 Push-уведомления</h3>
+        <div style="width:100%;max-width:320px;font-size:12px;color:var(--text-muted);line-height:1.5">
+          Получай оповещения о новых сообщениях, даже когда Храм свёрнут. Текст сообщений не показывается на экране блокировки.
+        </div>
+        <button type="button" class="call-btn" id="khram-push-toggle" style="width:100%;max-width:320px;justify-content:center">Включить уведомления</button>
+        <div id="khram-push-status" role="status" aria-live="polite" style="width:100%;max-width:320px;font-size:12px;color:var(--text-muted);line-height:1.5">
+          Уведомления пока не настроены на этом устройстве.
+        </div>
+
         <h3>🔔 Рингтон звонка (до 46 МБ)</h3>
         <label class="call-btn" style="justify-content:center; width:100%; max-width:320px;">
           📁 Выбрать аудиофайл
@@ -1398,6 +1410,107 @@
       document.documentElement.classList.toggle('khram-ios', !isAndroid && isIOS);
       document.documentElement.classList.toggle('khram-mobile', isAndroid || isIOS);
     })();
+
+    // Push-уведомления: подписка создаётся только после явного нажатия пользователя.
+    (() => {
+      const button = document.getElementById('khram-push-toggle');
+      const status = document.getElementById('khram-push-status');
+      if (!button || !status) return;
+      const authHeaders = () => ({
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '')
+      });
+      const decodeVapidKey = value => {
+        const padding = '='.repeat((4 - value.length % 4) % 4);
+        const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const raw = atob(base64);
+        const output = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i);
+        return output;
+      };
+      const isIOSDevice = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+      async function refreshPushState() {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+          button.disabled = true;
+          status.textContent = 'Этот браузер не поддерживает push-уведомления.';
+          return;
+        }
+        try {
+          const registration = await navigator.serviceWorker.register('/sw.js');
+          const subscription = await registration.pushManager.getSubscription();
+          button.textContent = subscription ? 'Отключить уведомления' : 'Включить уведомления';
+          status.textContent = subscription
+            ? 'Уведомления включены на этом устройстве.'
+            : (Notification.permission === 'denied'
+              ? 'Уведомления запрещены в настройках браузера.'
+              : 'Уведомления пока не включены на этом устройстве.');
+        } catch (error) {
+          status.textContent = 'Не удалось подготовить уведомления: ' + (error.message || error);
+        }
+      }
+
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+            throw new Error('Этот браузер не поддерживает push-уведомления.');
+          }
+          if (isIOSDevice && !isStandalone) {
+            status.textContent = 'На iPhone сначала добавь Храм на экран «Домой» через меню «Поделиться», затем открой его с иконки.';
+            return;
+          }
+          const registration = await navigator.serviceWorker.register('/sw.js');
+          let subscription = await registration.pushManager.getSubscription();
+          if (subscription) {
+            const response = await fetch('/api/push/subscribe', {
+              method: 'DELETE',
+              headers: authHeaders(),
+              body: JSON.stringify({ endpoint: subscription.endpoint })
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.error || 'Не удалось отключить уведомления на сервере.');
+            await subscription.unsubscribe();
+            status.textContent = 'Уведомления отключены на этом устройстве.';
+          } else {
+            const permission = await Notification.requestPermission();
+            if (permission !== 'granted') {
+              throw new Error(permission === 'denied'
+                ? 'Разреши уведомления в настройках браузера.'
+                : 'Разрешение на уведомления не получено.');
+            }
+            const keyResponse = await fetch('/api/push/public-key', { headers: authHeaders() });
+            const keyData = await keyResponse.json().catch(() => ({}));
+            if (!keyResponse.ok || !keyData.publicKey) throw new Error(keyData.error || 'Сервер пока не подготовил push-уведомления.');
+            subscription = await registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: decodeVapidKey(keyData.publicKey)
+            });
+            const saveResponse = await fetch('/api/push/subscribe', {
+              method: 'POST',
+              headers: authHeaders(),
+              body: JSON.stringify({ subscription })
+            });
+            const saveData = await saveResponse.json().catch(() => ({}));
+            if (!saveResponse.ok) {
+              await subscription.unsubscribe().catch(() => {});
+              throw new Error(saveData.error || 'Не удалось сохранить подписку.');
+            }
+            status.textContent = 'Уведомления включены! Можно свернуть Храм и проверить новое сообщение.';
+          }
+        } catch (error) {
+          status.textContent = error.message || 'Не удалось настроить уведомления.';
+        } finally {
+          button.disabled = false;
+          await refreshPushState();
+        }
+      });
+
+      refreshPushState();
+    })();
+
     const socket = io({ auth: { token: localStorage.getItem('khram_token') || '' } });
     window.khramSocket = socket;
     socket.on('connect_error', (error) => {
