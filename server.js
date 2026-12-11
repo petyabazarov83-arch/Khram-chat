@@ -1296,6 +1296,23 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('toggle-message-reaction', async data => {
+    const actor = socket.authUser;
+    if (!actor || !chatStore || !data || !data.msgId) return;
+    try {
+      const updated = await chatStore.toggleMessageReaction(actor, data);
+      if (!updated) return;
+      const event = { msgId: updated.msgId, chatId: updated.chatId, isGroup: updated.isGroup, reactions: updated.reactions };
+      if (updated.isGroup) io.to(updated.chatId).emit('message-reactions-updated', event);
+      else {
+        io.to(updated.senderUid).emit('message-reactions-updated', event);
+        if (updated.targetUid !== updated.senderUid) io.to(updated.targetUid).emit('message-reactions-updated', event);
+      }
+    } catch (error) {
+      socket.emit('chat-error', { error: error.message || 'Не удалось сохранить реакцию.' });
+    }
+  });
+
   async function acknowledgeMessage(data, status) {
     const actor = socket.authUser;
     if (!actor || !chatStore || !data || !data.msgId || !data.targetUid) return;
