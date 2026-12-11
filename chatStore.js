@@ -121,25 +121,25 @@ function createChatStore(pool, objectStorage = null) {
 
   async function createGroup(actor, data) {
     if (!actor) throw new Error('Требуется авторизация.');
-    const name = String(data && data.name || 'Новая группа').trim().slice(0, 80) || 'Новая группа';
+    const name = String(data && data.name || 'Новая группа').trim().slice(0,80) || 'Новая группа';
+    const avatar = String(data && data.avatar || '');
+    if (avatar.length > 250000 || (avatar && !/^data:image\/(png|jpeg|webp|gif);base64,/.test(avatar))) throw new Error('Недопустимый формат фотографии группы.');
+    const settings = normalizeGroupSettings(data && data.settings);
     const requested = Array.isArray(data && data.members) ? data.members.map(String) : [];
-    const members = Array.from(new Set([...requested, actor.uid])).slice(0, 100);
-    const found = await pool.query('SELECT uid FROM users WHERE uid = ANY($1::text[])', [members]);
+    const members = Array.from(new Set([...requested, actor.uid])).slice(0,100);
+    const found = await pool.query('SELECT uid FROM users WHERE uid=ANY($1::text[])', [members]);
     if (found.rowCount !== members.length) throw new Error('В списке есть неизвестный пользователь.');
     const groupId = 'group-' + crypto.randomUUID();
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query('INSERT INTO chat_groups (id,name,owner_uid) VALUES ($1,$2,$3)', [groupId, name, actor.uid]);
-      for (const uid of members) await client.query('INSERT INTO group_members (group_id,user_uid,role) VALUES ($1,$2,$3)', [groupId, uid, uid === actor.uid ? 'owner' : 'member']);
+      await client.query('INSERT INTO chat_groups (id,name,owner_uid,avatar,settings) VALUES ($1,$2,$3,$4,$5::jsonb)', [groupId,name,actor.uid,avatar,JSON.stringify(settings)]);
+      for (const uid of members) await client.query('INSERT INTO group_members (group_id,user_uid,role) VALUES ($1,$2,$3)', [groupId,uid,uid === actor.uid ? 'owner' : 'member']);
       await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally { client.release(); }
-    return { id: groupId, name, members, ownerUid: actor.uid };
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+    return { id: groupId, name, avatar, settings, members, ownerUid: actor.uid, myRole: 'owner' };
   }
-
   async function canSignalTarget(actor, targetUid) {
     if (!actor || !targetUid || typeof targetUid !== 'string' || targetUid.length > 180 || targetUid === actor.uid) return false;
     const result = await pool.query('SELECT 1 FROM users WHERE uid=$1 LIMIT 1', [targetUid]);
@@ -148,10 +148,10 @@ function createChatStore(pool, objectStorage = null) {
 
   async function getGroups(actor) {
     const result = await pool.query(
-      'SELECT g.id,g.name,g.owner_uid,ARRAY_AGG(gm.user_uid ORDER BY gm.user_uid) AS members FROM chat_groups g JOIN group_members gm ON gm.group_id=g.id WHERE EXISTS (SELECT 1 FROM group_members mine WHERE mine.group_id=g.id AND mine.user_uid=$1) GROUP BY g.id ORDER BY g.created_at DESC',
+      'SELECT g.id,g.name,g.owner_uid,g.avatar,g.settings,ARRAY_AGG(gm.user_uid ORDER BY gm.user_uid) AS members,MAX(CASE WHEN gm.user_uid=$1 THEN gm.role END) AS my_role FROM chat_groups g JOIN group_members gm ON gm.group_id=g.id WHERE EXISTS (SELECT 1 FROM group_members mine WHERE mine.group_id=g.id AND mine.user_uid=$1) GROUP BY g.id ORDER BY g.created_at DESC',
       [actor.uid]
     );
-    return result.rows.map(row => ({ id: row.id, name: row.name, ownerUid: row.owner_uid, members: row.members || [] }));
+    return result.rows.map(row => ({ id: row.id, name: row.name, avatar: row.avatar || '', settings: normalizeGroupSettings(row.settings), ownerUid: row.owner_uid, myRole: row.my_role, members: row.members || [] }));
   }
 
   async function deleteGroup(actor, groupId) {
@@ -209,6 +209,6 @@ function createChatStore(pool, objectStorage = null) {
     await pool.query('INSERT INTO hidden_chats (user_uid,chat_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [actor.uid, directChatId(actor.uid, otherUid)]);
   }
 
-  return { saveMessage, updateMessageStatus, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, deleteGroup, hideDirectChat, canSignalTarget, getContacts, addContacts, removeContact };
+  return { saveMessage, updateMessageStatus, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, getGroupDetails, addGroupMembers, removeGroupMember, setGroupAdmin, updateGroup, deleteGroup, hideDirectChat, canSignalTarget, getContacts, addContacts, removeContact };
 }
 module.exports = { createChatStore };
