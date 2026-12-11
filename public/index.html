@@ -1245,7 +1245,11 @@
           Громкость звуков
           <input type="range" id="interface-sounds-volume" min="0" max="100" value="35">
         </label>
-        <div style="font-size:12px;color:var(--text-muted)">На iPhone звук включается после первого нажатия на экран. Настройка сохраняется на этом устройстве.</div>
+        <label style="display:flex;align-items:center;gap:10px;width:100%;max-width:320px">
+          <input type="checkbox" id="message-voice-enabled" style="width:auto" checked>
+          Голос: «Вам пришло новое сообщение!»
+        </label>
+        <div style="font-size:12px;color:var(--text-muted)">Мелодия и голос звучат, когда Храм открыт. При закрытом браузере звук push зависит от настроек устройства.</div>
 
 
         <h3>🔔 Push-уведомления</h3>
@@ -2381,16 +2385,20 @@
       if (el) el.remove();
     });
 
-    // Лёгкие синтезированные звуки интерфейса без внешних аудиофайлов.
+    // Оригинальная короткая мелодия Храма и звуки интерфейса.
     (() => {
       const enabledEl = document.getElementById('interface-sounds-enabled');
       const volumeEl = document.getElementById('interface-sounds-volume');
+      const voiceEl = document.getElementById('message-voice-enabled');
       const enabledKey = 'khram_interface_sounds';
       const volumeKey = 'khram_interface_volume';
+      const voiceKey = 'khram_message_voice';
       enabledEl.checked = localStorage.getItem(enabledKey) !== 'false';
       volumeEl.value = localStorage.getItem(volumeKey) || '35';
+      voiceEl.checked = localStorage.getItem(voiceKey) !== 'false';
       let audioContext = null;
       let lastButtonSound = 0;
+      let lastVoiceAt = 0;
       function playTone(kind) {
         if (!enabledEl.checked) return;
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -2399,22 +2407,44 @@
           audioContext = audioContext || new AudioCtx();
           if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
           const now = audioContext.currentTime;
-          const gain = audioContext.createGain();
-          const osc = audioContext.createOscillator();
-          const volume = Math.max(0, Math.min(1, Number(volumeEl.value) / 100)) * 0.13;
-          const notes = kind === 'send' ? [660, 880] : kind === 'receive' ? [520, 660] : [440];
-          gain.gain.setValueAtTime(0.0001, now);
-          gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), now + 0.012);
-          gain.gain.exponentialRampToValueAtTime(0.0001, now + (kind === 'button' ? 0.065 : 0.16));
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(notes[0], now);
-          if (notes.length > 1) osc.frequency.setValueAtTime(notes[1], now + 0.07);
-          osc.connect(gain); gain.connect(audioContext.destination);
-          osc.start(now); osc.stop(now + (kind === 'button' ? 0.07 : 0.17));
+          const volume = Math.max(0, Math.min(1, Number(volumeEl.value) / 100)) * 0.12;
+          const notes = kind === 'receive'
+            ? [523.25, 659.25, 783.99, 659.25, 987.77]
+            : kind === 'send' ? [659.25, 880] : [440];
+          const noteLength = kind === 'receive' ? 0.15 : kind === 'button' ? 0.065 : 0.11;
+          notes.forEach((frequency, index) => {
+            const start = now + index * (kind === 'receive' ? 0.14 : 0.075);
+            const oscillator = audioContext.createOscillator();
+            const gain = audioContext.createGain();
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(frequency, start);
+            gain.gain.setValueAtTime(0.0001, start);
+            gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), start + 0.012);
+            gain.gain.exponentialRampToValueAtTime(0.0001, start + noteLength);
+            oscillator.connect(gain);
+            gain.connect(audioContext.destination);
+            oscillator.start(start);
+            oscillator.stop(start + noteLength + 0.01);
+          });
         } catch (error) { console.debug('Звук интерфейса недоступен:', error); }
+
+        if (kind === 'receive' && voiceEl.checked && document.visibilityState === 'visible' &&
+            'speechSynthesis' in window && Date.now() - lastVoiceAt > 3500) {
+          lastVoiceAt = Date.now();
+          window.setTimeout(() => {
+            try {
+              const utterance = new SpeechSynthesisUtterance('Вам пришло новое сообщение!');
+              utterance.lang = 'ru-RU';
+              utterance.volume = Math.max(0, Math.min(1, Number(volumeEl.value) / 100));
+              utterance.rate = 1.05;
+              window.speechSynthesis.speak(utterance);
+            } catch (error) { console.debug('Голосовое объявление недоступно:', error); }
+          }, 650);
+        }
       }
       enabledEl.addEventListener('change', () => localStorage.setItem(enabledKey, String(enabledEl.checked)));
       volumeEl.addEventListener('input', () => localStorage.setItem(volumeKey, volumeEl.value));
+      voiceEl.addEventListener('change', () => localStorage.setItem(voiceKey, String(voiceEl.checked)));
       document.addEventListener('click', event => {
         const button = event.target.closest('button.call-btn,button.btn-icon,button.tab-btn');
         if (!button || button.id === 'send-btn') return;
