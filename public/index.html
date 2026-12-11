@@ -1614,7 +1614,7 @@
     const socket = io({ auth: { token: localStorage.getItem('khram_token') || '' } });
     window.khramSocket = socket;
     socket.on('connect_error', (error) => {
-      if (error && ['AUTH_REQUIRED', 'AUTH_NOT_CONFIGURED'].includes(error.message)) location.replace('/login.html');
+      if (error && ['AUTH_REQUIRED', 'AUTH_NOT_CONFIGURED', 'ACCOUNT_DISABLED'].includes(error.message)) location.replace('/login.html');
     });
 
     let myProfile = {
@@ -1622,9 +1622,191 @@
       username: localStorage.getItem('khram_username') || 'Путник',
       avatar: localStorage.getItem('khram_avatar') || '',
       phone: localStorage.getItem('khram_phone') || '',
-      phoneSearchEnabled: localStorage.getItem('khram_phone_search_enabled') === 'true'
+      phoneSearchEnabled: localStorage.getItem('khram_phone_search_enabled') === 'true',
+      role: localStorage.getItem('khram_role') || 'user'
     };
     localStorage.setItem('khram_uid', myProfile.uid);
+
+    const blockedUserUids = new Set();
+    let currentSafetyStatus = { blockedByMe: false, blockedMe: false };
+    const safetyModal = document.getElementById('user-safety-modal');
+    const safetyToken = () => localStorage.getItem('khram_token') || '';
+    async function moderationRequest(url, options = {}) {
+      const response = await fetch(url, {
+        ...options,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + safetyToken(), ...(options.headers || {}) }
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Не удалось выполнить действие.');
+      return result;
+    }
+    function applyChatSafetyState() {
+      const restricted = !isCurrentGroup && currentChatUid && currentChatUid !== 'bot-assistant' && (currentSafetyStatus.blockedByMe || currentSafetyStatus.blockedMe);
+      const input = document.getElementById('input');
+      const send = document.getElementById('send-btn');
+      const call = document.getElementById('start-call-btn');
+      if (input) {
+        input.disabled = Boolean(restricted);
+        input.placeholder = restricted ? (currentSafetyStatus.blockedMe ? 'Этот пользователь заблокировал вас' : 'Пользователь заблокирован') : 'Сообщение...';
+      }
+      if (send) send.disabled = Boolean(restricted);
+      if (call) call.disabled = Boolean(restricted);
+      const state = document.getElementById('active-chat-status');
+      if (restricted && state) state.textContent = currentSafetyStatus.blockedMe ? '⛔ Вы заблокированы собеседником' : '🚫 Пользователь заблокирован';
+    }
+    async function refreshSafetyStatus(targetUid) {
+      if (!targetUid || targetUid === 'bot-assistant') return;
+      try {
+        currentSafetyStatus = await moderationRequest('/api/moderation/status/' + encodeURIComponent(targetUid));
+        if (currentSafetyStatus.blockedByMe) blockedUserUids.add(targetUid);
+        else blockedUserUids.delete(targetUid);
+      } catch (error) {
+        console.warn('Не удалось получить состояние блокировки:', error.message);
+        currentSafetyStatus = { blockedByMe: false, blockedMe: false };
+      }
+      if (currentChatUid === targetUid && !isCurrentGroup) applyChatSafetyState();
+    }
+    async function openUserSafety() {
+      if (!currentChatUid || isCurrentGroup || currentChatUid === 'bot-assistant') return;
+      const target = contacts.find(item => item.uid === currentChatUid);
+      document.getElementById('user-safety-target').textContent = (target?.name || 'Пользователь') + ' · ' + currentChatUid;
+      document.getElementById('user-safety-state').textContent = 'Проверяем настройки безопасности…';
+      document.getElementById('user-safety-modal').classList.add('active');
+      await refreshSafetyStatus(currentChatUid);
+      const button = document.getElementById('user-block-toggle');
+      button.disabled = currentSafetyStatus.blockedMe;
+      button.textContent = currentSafetyStatus.blockedMe ? 'Пользователь заблокировал вас' : currentSafetyStatus.blockedByMe ? 'Разблокировать пользователя' : 'Заблокировать пользователя';
+      document.getElementById('user-safety-state').textContent = currentSafetyStatus.blockedMe
+        ? 'Этот пользователь добавил вас в свой чёрный список. Вы не можете отправлять ему сообщения или звонить.'
+        : currentSafetyStatus.blockedByMe
+          ? 'Пользователь заблокирован: личные сообщения и звонки между вами отключены.'
+          : 'Можно заблокировать пользователя или отправить жалобу создателю.';
+    }
+    document.getElementById('user-safety-btn').addEventListener('click', openUserSafety);
+    document.getElementById('user-safety-close').addEventListener('click', () => safetyModal.classList.remove('active'));
+    document.getElementById('user-block-toggle').addEventListener('click', async () => {
+      if (!currentChatUid || currentSafetyStatus.blockedMe) return;
+      const button = document.getElementById('user-block-toggle');
+      button.disabled = true;
+      try {
+        if (currentSafetyStatus.blockedByMe) {
+          await moderationRequest('/api/moderation/block/' + encodeURIComponent(currentChatUid), { method: 'DELETE' });
+          currentSafetyStatus.blockedByMe = false;
+          blockedUserUids.delete(currentChatUid);
+        } else {
+          await moderationRequest('/api/moderation/block', { method: 'POST', body: JSON.stringify({ targetUid: currentChatUid }) });
+          currentSafetyStatus.blockedByMe = true;
+          blockedUserUids.add(currentChatUid);
+        }
+        applyChatSafetyState();
+        button.textContent = currentSafetyStatus.blockedByMe ? 'Разблокировать пользователя' : 'Заблокировать пользователя';
+        document.getElementById('user-safety-state').textContent = currentSafetyStatus.blockedByMe
+          ? 'Пользователь заблокирован. Личные сообщения и звонки между вами отключены.'
+          : 'Блокировка снята.';
+      } catch (error) {
+        alert(error.message);
+      } finally { button.disabled = currentSafetyStatus.blockedMe; }
+    });
+    document.getElementById('user-report-submit').addEventListener('click', async () => {
+      if (!currentChatUid) return;
+      const button = document.getElementById('user-report-submit');
+      button.disabled = true;
+      try {
+        await moderationRequest('/api/moderation/report', {
+          method: 'POST',
+          body: JSON.stringify({
+            targetUid: currentChatUid,
+            category: document.getElementById('user-report-category').value,
+            details: document.getElementById('user-report-details').value
+          })
+        });
+        document.getElementById('user-report-details').value = '';
+        alert('Жалоба отправлена создателю Храма. Спасибо, что помогаешь поддерживать порядок.');
+        safetyModal.classList.remove('active');
+      } catch (error) { alert(error.message); }
+      finally { button.disabled = false; }
+    });
+
+    const creatorAdminArea = document.getElementById('creator-admin-area');
+    const creatorClaimArea = document.getElementById('creator-claim-area');
+    function updateCreatorPanelVisibility() {
+      const owner = myProfile.role === 'owner';
+      creatorClaimArea.style.display = owner ? 'none' : 'flex';
+      creatorAdminArea.hidden = !owner;
+      creatorAdminArea.style.display = owner ? 'flex' : 'none';
+    }
+    updateCreatorPanelVisibility();
+    document.getElementById('creator-claim-btn').addEventListener('click', async () => {
+      const codeInput = document.getElementById('creator-setup-code');
+      const button = document.getElementById('creator-claim-btn');
+      button.disabled = true;
+      try {
+        await moderationRequest('/api/owner/claim', { method: 'POST', body: JSON.stringify({ code: codeInput.value }) });
+        alert('Аккаунт назначен создателем Храма. Сейчас страница обновится.');
+        location.reload();
+      } catch (error) { alert(error.message); }
+      finally { button.disabled = false; }
+    });
+
+    async function loadCreatorReports() {
+      const status = document.getElementById('creator-reports-status');
+      const list = document.getElementById('creator-reports-list');
+      status.textContent = 'Загружаем жалобы…';
+      list.replaceChildren();
+      try {
+        const result = await moderationRequest('/api/owner/reports');
+        if (!result.reports.length) {
+          status.textContent = 'Новых жалоб нет.';
+          return;
+        }
+        status.textContent = 'Жалоб: ' + result.reports.length;
+        const labels = { spam: 'Спам или реклама', harassment: 'Оскорбления или травля', impersonation: 'Выдаёт себя за другого', inappropriate: 'Неподходящий контент', other: 'Другая причина' };
+        for (const report of result.reports) {
+          const card = document.createElement('div');
+          card.style.cssText = 'padding:10px;border:1px solid var(--border-color);border-radius:10px;display:flex;flex-direction:column;gap:6px;';
+          const title = document.createElement('strong');
+          title.textContent = '#' + report.id + ' · ' + (labels[report.category] || report.category);
+          const description = document.createElement('div');
+          description.style.fontSize = '12px';
+          description.textContent = 'От: ' + report.reporter_name + ' (' + report.reporter_uid + ') · На: ' + report.target_name + ' (' + report.target_uid + ')';
+          const details = document.createElement('div');
+          details.style.cssText = 'font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;';
+          details.textContent = report.details || 'Без дополнительного описания.';
+          const state = document.createElement('div');
+          state.style.cssText = 'font-size:11px;color:var(--text-muted);';
+          state.textContent = 'Статус: ' + report.status + ' · ' + new Date(report.created_at).toLocaleString();
+          const actions = document.createElement('div');
+          actions.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+          const statusButton = document.createElement('button');
+          statusButton.type = 'button';
+          statusButton.className = 'call-btn';
+          statusButton.textContent = report.status === 'new' ? 'Взять в работу' : 'Закрыть жалобу';
+          statusButton.addEventListener('click', async () => {
+            try {
+              await moderationRequest('/api/owner/reports/' + report.id, { method: 'PATCH', body: JSON.stringify({ status: report.status === 'new' ? 'reviewing' : 'resolved' }) });
+              loadCreatorReports();
+            } catch (error) { alert(error.message); }
+          });
+          const disableButton = document.createElement('button');
+          disableButton.type = 'button';
+          disableButton.className = 'call-btn danger';
+          disableButton.textContent = 'Отключить аккаунт';
+          disableButton.disabled = report.target_uid === myProfile.uid;
+          disableButton.addEventListener('click', async () => {
+            if (!confirm('Отключить аккаунт ' + report.target_name + '? Пользователь потеряет доступ, профиль будет обезличен, а войти снова он не сможет.')) return;
+            try {
+              await moderationRequest('/api/owner/users/' + encodeURIComponent(report.target_uid) + '/disable', { method: 'POST', body: '{}' });
+              alert('Аккаунт отключён.');
+              loadCreatorReports();
+            } catch (error) { alert(error.message); }
+          });
+          actions.append(statusButton, disableButton);
+          card.append(title, description, details, state, actions);
+          list.append(card);
+        }
+      } catch (error) { status.textContent = error.message || 'Не удалось загрузить жалобы.'; }
+    }
+    document.getElementById('creator-refresh-reports').addEventListener('click', loadCreatorReports);
 
     document.getElementById('my-uid').textContent = myProfile.uid;
     (() => {
@@ -1736,6 +1918,11 @@
 
     socket.on('connect', () => {
       socket.emit('register', myProfile);
+    });
+    socket.on('account-disabled', data => {
+      alert(data?.message || 'Аккаунт отключён администрацией.');
+      ['khram_token','khram_uid','khram_username','khram_avatar','khram_phone','khram_phone_search_enabled','khram_role'].forEach(key => localStorage.removeItem(key));
+      location.replace('/login.html');
     });
 
     document.getElementById('save-profile-btn').addEventListener('click', async () => {
@@ -2531,6 +2718,10 @@
         avatarEl.innerHTML = isGroup ? '👥' : '👤';
       }
       document.getElementById('group-settings-btn').style.display = isGroup ? 'inline-flex' : 'none';
+      document.getElementById('user-safety-btn').style.display = (!isGroup && targetUid !== 'bot-assistant') ? 'inline-flex' : 'none';
+      currentSafetyStatus = { blockedByMe: false, blockedMe: false };
+      if (!isGroup && targetUid !== 'bot-assistant') refreshSafetyStatus(targetUid);
+      else applyChatSafetyState();
       document.getElementById('join-group-call-btn').style.display = isGroup && activeGroupCallsForMe.has(targetUid) ? 'inline-flex' : 'none';
 
       updateChatHeaderStatus();
