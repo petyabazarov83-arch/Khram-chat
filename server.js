@@ -200,6 +200,33 @@ function requireOwner(req, res, next) {
   next();
 }
 
+app.get('/api/owner/bootstrap-status', auth.httpAuth, async (req, res) => {
+  try {
+    const owner = await auth.pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1");
+    const allowedUid = String(process.env.OWNER_ACCOUNT_UID || '').trim();
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      isOwner: req.authUser.role === 'owner',
+      canClaim: !owner.rowCount && Boolean(allowedUid) && allowedUid === req.authUser.uid
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'Не удалось проверить доступ к настройке создателя.' });
+  }
+});
+
+app.post('/api/auth/logout', auth.httpAuth, async (req, res) => {
+  try {
+    await auth.pool.query(
+      'INSERT INTO auth_audit (actor_uid,action,target_uid) VALUES ($1,$2,$3)',
+      [req.authUser.uid, 'logout', req.authUser.uid]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({ loggedOut: true });
+  } catch (error) {
+    res.status(500).json({ error: 'Не удалось записать выход из аккаунта.' });
+  }
+});
+
 app.post('/api/owner/claim', auth.httpAuth, async (req, res) => {
   const attemptKey = String(req.authUser.uid) + ':' + String(req.ip || 'unknown');
   const now = Date.now();
@@ -211,13 +238,14 @@ app.post('/api/owner/claim', auth.httpAuth, async (req, res) => {
   else previousAttempt.count += 1;
   const configuredCode = auth.getOwnerSetupCode();
   const suppliedCode = String(req.body && req.body.code || '').trim();
-  if (Buffer.byteLength(configuredCode) < 32) {
-    return res.status(503).json({ error: 'Сервер не видит OWNER_SETUP_CODE или ключ короче 32 байт. Проверь переменную в Render и перезапусти сервис.' });
-  }
+  const allowedUid = String(process.env.OWNER_ACCOUNT_UID || '').trim();
+  const authorizedByUid = Boolean(allowedUid) && allowedUid === req.authUser.uid;
   const left = Buffer.from(configuredCode);
   const right = Buffer.from(suppliedCode);
-  if (right.length !== left.length || !crypto.timingSafeEqual(left, right)) {
-    return res.status(403).json({ error: 'Ключ создателя получен сервером, но не совпадает. Проверь значение без лишних пробелов.' });
+  const authorizedByCode = Buffer.byteLength(configuredCode) >= 32 &&
+    right.length === left.length && crypto.timingSafeEqual(left, right);
+  if (!authorizedByUid && !authorizedByCode) {
+    return res.status(403).json({ error: 'Этот аккаунт не назначен для первоначальной настройки создателя.' });
   }
   try {
     const current = await auth.pool.query("SELECT role FROM users WHERE uid=$1 AND is_active=true", [req.authUser.uid]);
@@ -230,6 +258,7 @@ app.post('/api/owner/claim', auth.httpAuth, async (req, res) => {
     if (!claimed.rowCount) return res.status(409).json({ error: 'Создатель уже назначен. Второго аккаунта создателя быть не может.' });
     await auth.pool.query("INSERT INTO auth_audit (actor_uid,action,target_uid) VALUES ($1,'owner_claim',$1)", [req.authUser.uid]);
     await auth.clearOwnerSetupCode();
+    if (authorizedByUid) delete process.env.OWNER_ACCOUNT_UID;
     req.authUser.role = 'owner';
     res.json({ isOwner: true });
   } catch (error) {
