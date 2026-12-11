@@ -5,6 +5,7 @@ const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
 const crypto = require('crypto');
+const webPush = require('web-push');
 const { createAuth } = require('./auth');
 const { createLocalStorage } = require('./storage');
 const { normalizeRoom } = require('./roomData');
@@ -120,6 +121,114 @@ const io = new Server(server, {
 const users = new Map();
 const { createChatStore } = require('./chatStore');
 const auth = createAuth({ app, io });
+
+let pushVapidKeys = null;
+
+async function initializePushNotifications() {
+  if (!auth.pool) return false;
+  await auth.pool.query(
+    'CREATE TABLE IF NOT EXISTS push_vapid_keys (id INTEGER PRIMARY KEY CHECK (id=1), public_key TEXT NOT NULL, private_key TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())'
+  );
+  await auth.pool.query(
+    'CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, user_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, subscription JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())'
+  );
+  await auth.pool.query('CREATE INDEX IF NOT EXISTS push_subscriptions_user ON push_subscriptions (user_uid)');
+  let result = await auth.pool.query('SELECT public_key,private_key FROM push_vapid_keys WHERE id=1');
+  if (!result.rowCount) {
+    const generated = webPush.generateVAPIDKeys();
+    await auth.pool.query(
+      'INSERT INTO push_vapid_keys (id,public_key,private_key) VALUES (1,$1,$2) ON CONFLICT (id) DO NOTHING',
+      [generated.publicKey, generated.privateKey]
+    );
+    result = await auth.pool.query('SELECT public_key,private_key FROM push_vapid_keys WHERE id=1');
+  }
+  pushVapidKeys = result.rows[0] || null;
+  if (!pushVapidKeys) throw new Error('Не удалось подготовить ключи push-уведомлений.');
+  webPush.setVapidDetails('https://khram-mess.onrender.com', pushVapidKeys.public_key, pushVapidKeys.private_key);
+  return true;
+}
+
+app.get('/api/push/public-key', auth.httpAuth, (req, res) => {
+  if (!pushVapidKeys) return res.status(503).json({ error: 'Push-уведомления пока недоступны.' });
+  res.set('Cache-Control', 'no-store');
+  res.json({ publicKey: pushVapidKeys.public_key });
+});
+
+app.post('/api/push/subscribe', auth.httpAuth, async (req, res) => {
+  const subscription = req.body && req.body.subscription;
+  const endpoint = String(subscription && subscription.endpoint || '');
+  const keys = subscription && subscription.keys;
+  if (!pushVapidKeys) return res.status(503).json({ error: 'Push-уведомления пока недоступны.' });
+  if (!endpoint.startsWith('https://') || endpoint.length > 4096 ||
+      !keys || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string' ||
+      keys.p256dh.length > 256 || keys.auth.length > 256) {
+    return res.status(400).json({ error: 'Некорректная подписка на уведомления.' });
+  }
+  try {
+    await auth.pool.query(
+      'INSERT INTO push_subscriptions (endpoint,user_uid,subscription,updated_at) VALUES ($1,$2,$3::jsonb,NOW()) ' +
+      'ON CONFLICT (endpoint) DO UPDATE SET user_uid=EXCLUDED.user_uid,subscription=EXCLUDED.subscription,updated_at=NOW()',
+      [endpoint, req.authUser.uid, JSON.stringify(subscription)]
+    );
+    res.status(201).json({ enabled: true });
+  } catch (error) {
+    console.error('Не удалось сохранить push-подписку:', error.message);
+    res.status(500).json({ error: 'Не удалось сохранить настройки уведомлений.' });
+  }
+});
+
+app.delete('/api/push/subscribe', auth.httpAuth, async (req, res) => {
+  const endpoint = String(req.body && req.body.endpoint || '');
+  if (!endpoint || endpoint.length > 4096) return res.status(400).json({ error: 'Некорректная подписка.' });
+  try {
+    await auth.pool.query('DELETE FROM push_subscriptions WHERE endpoint=$1 AND user_uid=$2', [endpoint, req.authUser.uid]);
+    res.json({ enabled: false });
+  } catch (error) {
+    console.error('Не удалось удалить push-подписку:', error.message);
+    res.status(500).json({ error: 'Не удалось отключить уведомления.' });
+  }
+});
+
+async function notifyNewMessage(message) {
+  if (!pushVapidKeys || !auth.pool || !message || !message.senderUid) return;
+  let recipientUids = [];
+  if (message.isGroup) {
+    const members = await auth.pool.query(
+      'SELECT user_uid FROM group_members WHERE group_id=$1 AND user_uid<>$2',
+      [message.targetUid, message.senderUid]
+    );
+    recipientUids = members.rows.map(row => row.user_uid);
+  } else if (message.targetUid && message.targetUid !== message.senderUid && message.targetUid !== 'bot-assistant') {
+    recipientUids = [message.targetUid];
+  }
+  const chatId = message.isGroup ? message.targetUid : message.senderUid;
+  const payload = JSON.stringify({
+    title: 'Новое сообщение · ' + String(message.senderName || 'Пользователь').slice(0, 60),
+    body: 'Открой Храм, чтобы прочитать сообщение.',
+    icon: '/favicon.svg',
+    badge: '/favicon.svg',
+    tag: 'khram-chat-' + String(chatId || 'messages').slice(0, 150),
+    data: { url: '/', chatId }
+  });
+  for (const uid of [...new Set(recipientUids)]) {
+    const subscriptions = await auth.pool.query(
+      'SELECT endpoint,subscription FROM push_subscriptions WHERE user_uid=$1',
+      [uid]
+    );
+    await Promise.all(subscriptions.rows.map(async row => {
+      try {
+        await webPush.sendNotification(row.subscription, payload, { TTL: 60 * 60 });
+      } catch (error) {
+        if (error.statusCode === 404 || error.statusCode === 410) {
+          await auth.pool.query('DELETE FROM push_subscriptions WHERE endpoint=$1', [row.endpoint]).catch(() => {});
+        } else {
+          console.warn('Push-уведомление не доставлено:', error.statusCode || error.message);
+        }
+      }
+    }));
+  }
+}
+
 
 app.get('/healthz', (req, res) => {
   res.status(200).json({ ok: true, service: 'khram' });
@@ -692,6 +801,7 @@ async function deliverDueCapsules() {
       io.to(item.message.targetUid).emit('chat message', item.message);
       io.to(item.message.senderUid).emit('chat message', item.message);
     }
+    notifyNewMessage(item.message).catch(error => console.warn('Ошибка push послания во времени:', error.message));
   }
 }
 
@@ -789,6 +899,7 @@ io.on('connection', (socket) => {
         io.to(message.targetUid).emit('chat message', message);
         io.to(actor.uid).emit('chat message', message);
       }
+      notifyNewMessage(message).catch(error => console.warn('Ошибка push-уведомления:', error.message));
     } catch (error) {
       socket.emit('chat-error', { error: error.message || 'Не удалось сохранить сообщение.' });
     }
@@ -1182,7 +1293,8 @@ async function generateBotResponse(userText, history = []) {
 }
 
 const PORT = process.env.PORT || 3000;
-auth.initialize().then(() => {
+auth.initialize().then(async () => {
+  await initializePushNotifications();
   server.listen(PORT, () => console.log(`Сервер ХРАМ запущен на порту ${PORT}`));
   const capsuleTimer = setInterval(() => {
     deliverDueCapsules().catch(error => console.error('Не удалось доставить послания во времени:', error.message));
