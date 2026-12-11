@@ -16,6 +16,41 @@ function safeEqual(a, b) {
   const right = Buffer.from(String(b || ''));
   return left.length === right.length && left.length > 0 && crypto.timingSafeEqual(left, right);
 }
+
+// Render Environment Groups inject their variables into process.env exactly like
+// service-level variables. Match only owner-code-specific names; never scan or
+// expose unrelated secret values.
+function resolveOwnerSetupCodeEnv(env = process.env) {
+  const acceptedSuffixes = [
+    'OWNERSETUPCODE',
+    'CREATORSETUPCODE',
+    'OWNERCODE',
+    'CREATORCODE'
+  ];
+  const matches = Object.keys(env)
+    .filter((key) => {
+      const normalized = key.toUpperCase().replace(/^[^A-Z0-9]+/, '').replace(/[^A-Z0-9]/g, '');
+      return acceptedSuffixes.some((suffix) => normalized.endsWith(suffix));
+    })
+    .sort((a, b) => {
+      if (a === 'OWNER_SETUP_CODE') return -1;
+      if (b === 'OWNER_SETUP_CODE') return 1;
+      return a.localeCompare(b);
+    });
+  const populated = matches
+    .map((key) => ({ key, value: String(env[key] == null ? '' : env[key]).trim() }))
+    .filter((entry) => entry.value.length > 0);
+  const distinctValues = Array.from(new Set(populated.map((entry) => entry.value)));
+  const conflict = distinctValues.length > 1;
+  return {
+    configured: matches.length > 0,
+    value: conflict || !populated.length ? '' : populated[0].value,
+    keys: matches,
+    conflict,
+    source: conflict ? 'environment-conflict' : (populated.length ? 'environment' : (matches.length ? 'environment-empty' : 'pending'))
+  };
+}
+
 function createAuth({ app, io }) {
   const pool = process.env.DATABASE_URL ? new Pool({
     connectionString: process.env.DATABASE_URL,
@@ -24,12 +59,17 @@ function createAuth({ app, io }) {
   }) : null;
   let jwtSecret = process.env.KHRAM_SESSION_SECRET || process.env.AUTH_JWT_SECRET || '';
   let jwtSecretSource = Buffer.byteLength(jwtSecret) >= 32 ? 'environment' : 'pending';
-  let ownerSetupCode = String(process.env.OWNER_SETUP_CODE || '').trim();
-  let ownerSetupCodeSource = ownerSetupCode ? 'environment' : 'pending';
+  const ownerSetupCodeEnv = resolveOwnerSetupCodeEnv();
+  let ownerSetupCode = ownerSetupCodeEnv.value;
+  let ownerSetupCodeSource = ownerSetupCodeEnv.source;
   const getOwnerSetupCode = () => ownerSetupCode;
   async function clearOwnerSetupCode() {
-    if (ownerSetupCodeSource !== 'database') return;
-    await pool.query("DELETE FROM app_runtime_secrets WHERE secret_name='owner_setup_code'");
+    if (ownerSetupCodeSource === 'database' && pool) {
+      await pool.query("DELETE FROM app_runtime_secrets WHERE secret_name='owner_setup_code'");
+    }
+    // Remove matched values from this process after a successful claim.
+    // The persistent Render variable must also be deleted in the dashboard.
+    for (const key of ownerSetupCodeEnv.keys) delete process.env[key];
     ownerSetupCode = '';
     ownerSetupCodeSource = 'consumed';
   }
@@ -106,7 +146,7 @@ function createAuth({ app, io }) {
       + "CREATE UNIQUE INDEX IF NOT EXISTS chat_games_one_active ON chat_games (chat_id,is_group) WHERE status='active';"
       + "CREATE INDEX IF NOT EXISTS time_capsules_due ON time_capsules (open_at) WHERE status='pending';"
     );
-    if (!ownerSetupCode) {
+    if (!ownerSetupCode && !ownerSetupCodeEnv.configured) {
       const existingOwner = await pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1").catch(() => ({ rowCount: 0 }));
       if (existingOwner.rowCount) {
         await pool.query("DELETE FROM app_runtime_secrets WHERE secret_name='owner_setup_code'");
@@ -118,9 +158,6 @@ function createAuth({ app, io }) {
         ownerSetupCode = String(ownerCodeResult.rows[0] && ownerCodeResult.rows[0].secret_value || '').trim();
         ownerSetupCodeSource = ownerSetupCode ? 'database' : 'pending';
 
-      }
-      if (ownerSetupCodeSource === 'database' && ownerSetupCode) {
-        console.log('[KHRAM_OWNER_SETUP_CODE] ' + ownerSetupCode);
       }
     }
   }
@@ -218,7 +255,10 @@ function createAuth({ app, io }) {
         ownerSetupCodePresent: getOwnerSetupCode().length > 0,
         ownerSetupCodeBytes: Buffer.byteLength(getOwnerSetupCode()),
         ownerSetupCodeReady: Buffer.byteLength(getOwnerSetupCode()) >= 32,
-        ownerSetupCodeSource
+        ownerSetupCodeSource,
+        ownerSetupCodeEnvKeys: ownerSetupCodeEnv.keys,
+        ownerSetupCodeEnvConflict: ownerSetupCodeEnv.conflict,
+        ownerSetupCodeEnvCandidateCount: ownerSetupCodeEnv.keys.length
       }
     });
   });
@@ -426,4 +466,4 @@ function createAuth({ app, io }) {
     pool, httpAuth, findContactsByPhones, findUserByUid, getOwnerSetupCode, clearOwnerSetupCode
   };
 }
-module.exports = { createAuth, normalizePhone };
+module.exports = { createAuth, normalizePhone, resolveOwnerSetupCodeEnv };
