@@ -126,6 +126,12 @@ const io = new Server(server, {
 const users = new Map();
 const { createChatStore } = require('./chatStore');
 const auth = createAuth({ app, io });
+app.get('/api/gif/config', auth.httpAuth, (req, res) => {
+  const apiKey = String(process.env.GIPHY_API_KEY || '').trim();
+  res.set('Cache-Control', 'no-store');
+  res.json({ enabled: Boolean(apiKey), apiKey });
+});
+
 
 let pushVapidKeys = null;
 
