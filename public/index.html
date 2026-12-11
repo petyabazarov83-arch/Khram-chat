@@ -1922,6 +1922,10 @@
     socket.on('connect', () => {
       socket.emit('register', myProfile);
     });
+    socket.on('user-unblocked', data => {
+      const otherUid = String(data?.otherUid || '');
+      if (otherUid && currentChatUid === otherUid && !isCurrentGroup) refreshSafetyStatus(otherUid);
+    });
     socket.on('user-blocked', data => {
       const otherUid = String(data?.otherUid || '');
       if (!otherUid) return;
