@@ -239,27 +239,7 @@ function createAuth({ app, io }) {
     res.json({
       enabled: passwordAuthEnabled,
       passwordEnabled: passwordAuthEnabled,
-      testLoginEnabled,
-      diagnostics: {
-        databaseUrlPresent: Boolean(process.env.DATABASE_URL),
-        databasePoolCreated: Boolean(pool),
-        jwtSecretPresent: typeof jwtSecret === 'string' && jwtSecret.length > 0,
-        jwtSecretBytes: typeof jwtSecret === 'string' ? Buffer.byteLength(jwtSecret) : 0,
-        jwtReady,
-        jwtSecretSource,
-        jwtSecretPresentNow: typeof process.env.AUTH_JWT_SECRET === 'string' && process.env.AUTH_JWT_SECRET.length > 0,
-        jwtSecretBytesNow: typeof process.env.AUTH_JWT_SECRET === 'string' ? Buffer.byteLength(process.env.AUTH_JWT_SECRET) : 0,
-        sessionSecretPresent: typeof process.env.KHRAM_SESSION_SECRET === 'string' && process.env.KHRAM_SESSION_SECRET.length > 0,
-        sessionSecretBytes: typeof process.env.KHRAM_SESSION_SECRET === 'string' ? Buffer.byteLength(process.env.KHRAM_SESSION_SECRET) : 0,
-        jwtRelatedEnvKeys: Object.keys(process.env).filter(key => key.toUpperCase().includes('JWT')),
-        ownerSetupCodePresent: getOwnerSetupCode().length > 0,
-        ownerSetupCodeBytes: Buffer.byteLength(getOwnerSetupCode()),
-        ownerSetupCodeReady: Buffer.byteLength(getOwnerSetupCode()) >= 32,
-        ownerSetupCodeSource,
-        ownerSetupCodeEnvKeys: ownerSetupCodeEnv.keys,
-        ownerSetupCodeEnvConflict: ownerSetupCodeEnv.conflict,
-        ownerSetupCodeEnvCandidateCount: ownerSetupCodeEnv.keys.length
-      }
+      testLoginEnabled
     });
   });
 

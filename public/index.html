@@ -1207,6 +1207,7 @@
         </div>
 
         <button class="call-btn" id="save-profile-btn" style="width:100%; max-width:320px; justify-content:center;">Сохранить профиль</button>
+        <button type="button" class="call-btn danger" id="logout-btn" style="width:100%;max-width:320px;justify-content:center;">Выйти из аккаунта</button>
 
         <div style="font-size: 13px; color: var(--text-muted); margin-top:10px;">ВАШ UID:</div>
         <div class="uid-box" id="my-uid">Загрузка...</div>
@@ -1285,19 +1286,15 @@
           <button id="play-ringtone-btn" class="call-btn" style="flex:1; justify-content:center;">▶ Прослушать</button>
           <button id="reset-ringtone-btn" class="call-btn danger" style="flex:1; justify-content:center;">Сбросить</button>
         </div>
-        <div id="creator-tools-panel" style="width:100%;max-width:360px;margin-top:18px;padding:14px;border:1px solid var(--border-color);border-radius:12px;display:flex;flex-direction:column;gap:8px;">
+        <div id="creator-tools-panel" hidden style="width:100%;max-width:360px;margin-top:18px;padding:14px;border:1px solid var(--border-color);border-radius:12px;display:none;flex-direction:column;gap:8px;">
           <h3 style="margin:0;">🛡 Создатель и безопасность</h3>
-          <div id="creator-claim-area" style="display:flex;flex-direction:column;gap:8px;">
-            <div style="font-size:12px;color:var(--text-muted);">Чтобы назначить себя создателем, сначала настрой OWNER_SETUP_CODE в переменных окружения Render. Код не отправляй никому.</div>
-            <input id="creator-setup-code" class="input-field" type="password" autocomplete="off" placeholder="Код создателя из Render">
-            <button type="button" class="call-btn" id="creator-claim-btn">Подтвердить аккаунт создателя</button>
-          </div>
           <div id="creator-admin-area" hidden style="display:flex;flex-direction:column;gap:8px;">
             <strong>Панель модерации</strong>
             <button type="button" class="call-btn" id="creator-refresh-reports">Обновить жалобы</button>
             <div id="creator-reports-status" style="font-size:12px;color:var(--text-muted);">Жалобы пока не загружены.</div>
             <div id="creator-reports-list" style="display:flex;flex-direction:column;gap:8px;"></div>
           </div>
+
         </div>
       </div>
     </div>
@@ -1756,28 +1753,29 @@
       finally { button.disabled = false; }
     });
 
+    const creatorToolsPanel = document.getElementById('creator-tools-panel');
     const creatorAdminArea = document.getElementById('creator-admin-area');
-    const creatorClaimArea = document.getElementById('creator-claim-area');
-    function updateCreatorPanelVisibility() {
-      const owner = myProfile.role === 'owner';
-      creatorClaimArea.style.display = owner ? 'none' : 'flex';
-      creatorAdminArea.hidden = !owner;
-      creatorAdminArea.style.display = owner ? 'flex' : 'none';
+    async function updateCreatorPanelVisibility() {
+      try {
+        const response = await fetch('/api/auth/me', {
+          headers: { Authorization: 'Bearer ' + safetyToken() },
+          cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('Не удалось проверить роль аккаунта.');
+        const data = await response.json();
+        myProfile.role = data.user && data.user.role === 'owner' ? 'owner' : 'user';
+        localStorage.setItem('khram_role', myProfile.role);
+        const owner = myProfile.role === 'owner';
+        creatorToolsPanel.hidden = !owner;
+        creatorToolsPanel.style.display = owner ? 'flex' : 'none';
+        creatorAdminArea.hidden = !owner;
+        creatorAdminArea.style.display = owner ? 'flex' : 'none';
+      } catch {
+        creatorToolsPanel.hidden = true;
+        creatorToolsPanel.style.display = 'none';
+      }
     }
     updateCreatorPanelVisibility();
-    document.getElementById('creator-claim-btn').addEventListener('click', async () => {
-      const codeInput = document.getElementById('creator-setup-code');
-      const button = document.getElementById('creator-claim-btn');
-      button.disabled = true;
-      try {
-        await moderationRequest('/api/owner/claim', { method: 'POST', body: JSON.stringify({ code: codeInput.value }) });
-        localStorage.setItem('khram_role', 'owner');
-        codeInput.value = '';
-        alert('Аккаунт назначен создателем Храма. Сейчас страница обновится.');
-        location.reload();
-      } catch (error) { alert(error.message); }
-      finally { button.disabled = false; }
-    });
 
     async function loadCreatorReports() {
       const status = document.getElementById('creator-reports-status');
@@ -1974,6 +1972,23 @@
     });
     socket.on('account-disabled', data => {
       alert(data?.message || 'Аккаунт отключён администрацией.');
+      ['khram_token','khram_uid','khram_username','khram_avatar','khram_phone','khram_phone_search_enabled','khram_role'].forEach(key => localStorage.removeItem(key));
+      location.replace('/login.html');
+    });
+
+    document.getElementById('logout-btn').addEventListener('click', async () => {
+      const button = document.getElementById('logout-btn');
+      button.disabled = true;
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + safetyToken() },
+          cache: 'no-store'
+        });
+      } catch (error) {
+        console.warn('Не удалось записать выход на сервере:', error.message);
+      }
+      if (window.khramSocket) window.khramSocket.disconnect();
       ['khram_token','khram_uid','khram_username','khram_avatar','khram_phone','khram_phone_search_enabled','khram_role'].forEach(key => localStorage.removeItem(key));
       location.replace('/login.html');
     });
