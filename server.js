@@ -68,7 +68,8 @@ app.get('/api/ice-config', (req, res) => {
   const iceServers = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' }
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun2.l.google.com:19302' }
   ];
   const turnUrls = String(process.env.TURN_URLS || process.env.TURN_URL || '')
     .split(',')
@@ -296,18 +297,33 @@ app.post('/api/moderation/report', auth.httpAuth, async (req, res) => {
   const targetUid = String(req.body && req.body.targetUid || '').trim();
   const category = String(req.body && req.body.category || '').trim();
   const details = String(req.body && req.body.details || '').trim().slice(0,2000);
-  const allowedCategories = ['spam','harassment','impersonation','inappropriate','other'];
+  const attachmentStorageKey = String(req.body && req.body.attachmentStorageKey || '').trim();
+  const attachmentName = String(req.body && req.body.attachmentName || '').trim().slice(0,180);
+  const attachmentType = String(req.body && req.body.attachmentType || '').trim().toLowerCase();
+  const allowedCategories = ['spam','harassment','impersonation','inappropriate','fraud','other'];
   if (!targetUid || targetUid === req.authUser.uid || targetUid === 'bot-assistant' || !allowedCategories.includes(category)) {
     return res.status(400).json({ error: 'Проверьте выбранного пользователя и причину жалобы.' });
   }
   try {
     const recent = await auth.pool.query("SELECT COUNT(*)::int AS total FROM user_reports WHERE reporter_uid=$1 AND created_at>NOW()-INTERVAL '1 hour'", [req.authUser.uid]);
     if (recent.rows[0].total >= 5) return res.status(429).json({ error: 'За час можно отправить не больше пяти жалоб.' });
+    let safeAttachmentKey = '';
+    if (attachmentStorageKey) {
+      const filename = path.basename(attachmentStorageKey);
+      const safeImageExtension = /\.(?:jpe?g|png|gif|webp|heic|heif|avif|bmp)$/i.test(filename);
+      if (attachmentStorageKey !== 'uploads/' + filename || !/^[a-f0-9-]+\.[a-z0-9]{1,12}$/i.test(filename) || !safeImageExtension || !/^image\/(?:jpeg|png|gif|webp|heic|heif|avif|bmp)$/i.test(attachmentType)) {
+        return res.status(400).json({ error: 'Для доказательства можно прикрепить только изображение.' });
+      }
+      const stat = await fs.promises.stat(path.join(uploadDir, filename)).catch(() => null);
+      if (!stat || !stat.isFile()) return res.status(400).json({ error: 'Загруженное изображение не найдено. Попробуйте прикрепить его ещё раз.' });
+      if (stat.size > 8 * 1024 * 1024) return res.status(413).json({ error: 'Изображение для жалобы должно быть не больше 8 МБ.' });
+      safeAttachmentKey = attachmentStorageKey;
+    }
     const target = await auth.pool.query('SELECT uid FROM users WHERE uid=$1 AND is_active=true', [targetUid]);
     if (!target.rowCount) return res.status(404).json({ error: 'Пользователь не найден.' });
     const result = await auth.pool.query(
-      'INSERT INTO user_reports (reporter_uid,target_uid,category,details) VALUES ($1,$2,$3,$4) RETURNING id,created_at',
-      [req.authUser.uid,targetUid,category,details]
+      'INSERT INTO user_reports (reporter_uid,target_uid,category,details,attachment_storage_key,attachment_name) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,created_at',
+      [req.authUser.uid,targetUid,category,details,safeAttachmentKey, safeAttachmentKey ? (attachmentName || 'Доказательство') : '']
     );
     try {
       if (pushVapidKeys) {
@@ -341,9 +357,13 @@ app.post('/api/moderation/report', auth.httpAuth, async (req, res) => {
 app.get('/api/owner/reports', auth.httpAuth, requireOwner, async (req, res) => {
   try {
     const result = await auth.pool.query(
-      "SELECT r.id,r.category,r.details,r.status,r.created_at,r.reporter_uid,reporter.username AS reporter_name,r.target_uid,target.username AS target_name FROM user_reports r JOIN users reporter ON reporter.uid=r.reporter_uid JOIN users target ON target.uid=r.target_uid ORDER BY CASE r.status WHEN 'new' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,r.created_at DESC LIMIT 200"
+      "SELECT r.id,r.category,r.details,r.status,r.created_at,r.reporter_uid,reporter.username AS reporter_name,r.target_uid,target.username AS target_name,r.attachment_storage_key,r.attachment_name FROM user_reports r JOIN users reporter ON reporter.uid=r.reporter_uid JOIN users target ON target.uid=r.target_uid ORDER BY CASE r.status WHEN 'new' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,r.created_at DESC LIMIT 200"
     );
-    res.json({ reports: result.rows });
+    const reports = result.rows.map(report => ({
+      ...report,
+      attachment_url: report.attachment_storage_key ? fileStorage.signedUrl(report.attachment_storage_key) : null
+    }));
+    res.json({ reports });
   } catch (error) {
     console.error('Не удалось загрузить жалобы:', error.message);
     res.status(500).json({ error: 'Не удалось загрузить жалобы.' });
