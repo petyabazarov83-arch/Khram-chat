@@ -115,7 +115,10 @@ function createAuth({ app, io }) {
         const ownerCodeResult = await pool.query("SELECT secret_value FROM app_runtime_secrets WHERE secret_name='owner_setup_code' LIMIT 1");
         ownerSetupCode = String(ownerCodeResult.rows[0] && ownerCodeResult.rows[0].secret_value || '').trim();
         ownerSetupCodeSource = ownerSetupCode ? 'database' : 'pending';
-        if (ownerSetupCode) console.warn('[ХРАМ] Автоматический код создателя (хранится в PostgreSQL). Скопируйте его из приватных логов Render и не публикуйте:', ownerSetupCode);
+
+      }
+      if (ownerSetupCodeSource === 'database' && ownerSetupCode) {
+        console.warn('[ХРАМ] Код создателя (хранится в PostgreSQL). Доступен только в приватных логах Render; не публикуйте его:', ownerSetupCode);
       }
     }
   }
