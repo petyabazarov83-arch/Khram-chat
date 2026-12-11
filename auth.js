@@ -288,6 +288,7 @@ function createAuth({ app, io }) {
         result = await pool.query("INSERT INTO users (uid,username,username_norm,role) VALUES ('khram-test-account','Тестовый аккаунт','khram-test-account','test') RETURNING *");
         row = result.rows[0];
       }
+      if (row.is_active === false) return res.status(403).json({ error: 'Тестовый аккаунт отключён.' });
       await issueSession(res, row);
     } catch (error) {
       console.error('Ошибка тестового входа:', error.message);
