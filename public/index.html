@@ -1273,10 +1273,10 @@
           Уведомления пока не настроены на этом устройстве.
         </div>
 
-        <h3>🔔 Рингтон звонка (до 46 МБ)</h3>
+        <h3>🔔 Рингтон звонка (до 100 МБ)</h3>
         <label class="call-btn" style="justify-content:center; width:100%; max-width:320px;">
           📁 Выбрать аудиофайл
-          <input type="file" id="ringtone-input" accept="audio/*" style="display:none;">
+          <input type="file" id="ringtone-input" style="display:none;">
         </label>
         <div id="ringtone-status" style="font-size:12px; color:var(--text-muted); text-align:center;">Стандартный рингтон</div>
         <div style="display:flex; gap:8px; width:100%; max-width:320px;">
@@ -1905,48 +1905,164 @@
     themeSelect.addEventListener('change', (e) => applyTheme(e.target.value));
     brandColorSelect.addEventListener('change', (e) => applyBrandColor(e.target.value));
 
-    // РИНГТОН
-    let customRingtone = localStorage.getItem('khram_ringtone') || null;
+    // РИНГТОН: большие файлы храним в IndexedDB, а не localStorage.
+    const RINGTONE_DB_NAME = 'khram_media_storage';
+    const RINGTONE_DB_VERSION = 1;
+    const RINGTONE_STORE = 'settings';
+    const RINGTONE_KEY = 'custom_ringtone';
+    const RINGTONE_MAX_SIZE = 100 * 1024 * 1024;
+    let customRingtone = null;
+    let ringtoneObjectUrl = null;
     let ringtoneAudio = new Audio();
+    const ringtoneInput = document.getElementById('ringtone-input');
+    const ringtoneStatus = document.getElementById('ringtone-status');
+    const playRingtoneButton = document.getElementById('play-ringtone-btn');
 
-    if (customRingtone) {
-      document.getElementById('ringtone-status').textContent = 'Пользовательский рингтон загружен';
-      ringtoneAudio.src = customRingtone;
+    function openRingtoneDatabase() {
+      return new Promise((resolve, reject) => {
+        if (!('indexedDB' in window)) return reject(new Error('Хранилище файлов не поддерживается этим браузером.'));
+        const request = indexedDB.open(RINGTONE_DB_NAME, RINGTONE_DB_VERSION);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(RINGTONE_STORE)) db.createObjectStore(RINGTONE_STORE);
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error('Не удалось открыть хранилище.'));
+      });
     }
 
-    document.getElementById('ringtone-input').addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (file) {
-        const reader = new FileReader();
-        reader.onload = (evt) => {
-          customRingtone = evt.target.result;
-          localStorage.setItem('khram_ringtone', customRingtone);
-          ringtoneAudio.src = customRingtone;
-          document.getElementById('ringtone-status').textContent = 'Пользовательский рингтон загружен';
-          alert('Рингтон сохранен!');
-        };
-        reader.readAsDataURL(file);
+    async function saveRingtoneBlob(blob) {
+      const db = await openRingtoneDatabase();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(RINGTONE_STORE, 'readwrite');
+          tx.objectStore(RINGTONE_STORE).put(blob, RINGTONE_KEY);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error || new Error('Не удалось сохранить рингтон.'));
+          tx.onabort = () => reject(tx.error || new Error('Сохранение рингтона отменено.'));
+        });
+      } finally { db.close(); }
+    }
+
+    async function loadRingtoneBlob() {
+      const db = await openRingtoneDatabase();
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(RINGTONE_STORE, 'readonly');
+          const request = tx.objectStore(RINGTONE_STORE).get(RINGTONE_KEY);
+          request.onsuccess = () => resolve(request.result || null);
+          request.onerror = () => reject(request.error || new Error('Не удалось прочитать рингтон.'));
+        });
+      } finally { db.close(); }
+    }
+
+    async function deleteRingtoneBlob() {
+      const db = await openRingtoneDatabase();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(RINGTONE_STORE, 'readwrite');
+          tx.objectStore(RINGTONE_STORE).delete(RINGTONE_KEY);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error || new Error('Не удалось удалить рингтон.'));
+        });
+      } finally { db.close(); }
+    }
+
+    function setRingtoneBlob(blob) {
+      if (ringtoneObjectUrl) URL.revokeObjectURL(ringtoneObjectUrl);
+      customRingtone = blob;
+      ringtoneObjectUrl = URL.createObjectURL(blob);
+      ringtoneAudio.pause();
+      ringtoneAudio = new Audio(ringtoneObjectUrl);
+      ringtoneAudio.addEventListener('error', () => {
+        ringtoneStatus.textContent = 'Файл сохранён, но этот формат браузер не умеет воспроизводить.';
+        playRingtoneButton.disabled = true;
+      });
+      ringtoneAudio.addEventListener('canplay', () => {
+        playRingtoneButton.disabled = false;
+        ringtoneStatus.textContent = 'Рингтон загружен · ' + (blob.size / (1024 * 1024)).toFixed(1) + ' МБ';
+      }, { once: true });
+      ringtoneStatus.textContent = 'Рингтон загружен, проверяем возможность воспроизведения…';
+      playRingtoneButton.disabled = false;
+    }
+
+    async function initializeRingtone() {
+      try {
+        let savedBlob = await loadRingtoneBlob();
+        // Перенос старого рингтона из localStorage в IndexedDB без потери настроек.
+        if (!savedBlob) {
+          const legacyData = localStorage.getItem('khram_ringtone');
+          if (legacyData && legacyData.startsWith('data:')) {
+            const response = await fetch(legacyData);
+            const legacyBlob = await response.blob();
+            await saveRingtoneBlob(legacyBlob);
+            localStorage.removeItem('khram_ringtone');
+            savedBlob = legacyBlob;
+          }
+        }
+        if (savedBlob instanceof Blob) setRingtoneBlob(savedBlob);
+        else ringtoneStatus.textContent = 'Стандартный рингтон';
+      } catch (error) {
+        console.warn('Не удалось загрузить сохранённый рингтон:', error);
+        ringtoneStatus.textContent = 'Стандартный рингтон · хранилище пока недоступно';
+      }
+    }
+    initializeRingtone();
+
+    ringtoneInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > RINGTONE_MAX_SIZE) {
+        alert('Рингтон слишком большой. Максимальный размер — 100 МБ.');
+        ringtoneInput.value = '';
+        return;
+      }
+      ringtoneStatus.textContent = 'Сохраняем рингтон…';
+      try {
+        await saveRingtoneBlob(file);
+        setRingtoneBlob(file);
+        alert('Рингтон сохранён на этом устройстве!');
+      } catch (error) {
+        console.error('Ошибка сохранения рингтона:', error);
+        ringtoneStatus.textContent = 'Не удалось сохранить файл. Возможно, на устройстве недостаточно свободного места.';
+        alert('Не удалось сохранить рингтон. Проверь свободное место в браузере и попробуй ещё раз.');
+      } finally {
+        ringtoneInput.value = '';
       }
     });
 
-    document.getElementById('play-ringtone-btn').addEventListener('click', () => {
+    playRingtoneButton.addEventListener('click', () => {
       if (ringtoneAudio.paused) {
-        ringtoneAudio.play().catch(() => {});
-        document.getElementById('play-ringtone-btn').textContent = '⏸ Остановить';
+        ringtoneAudio.play().then(() => {
+          playRingtoneButton.textContent = '⏸ Остановить';
+        }).catch(() => {
+          ringtoneStatus.textContent = 'Файл сохранён, но браузер не смог его воспроизвести.';
+        });
       } else {
         ringtoneAudio.pause();
         ringtoneAudio.currentTime = 0;
-        document.getElementById('play-ringtone-btn').textContent = '▶ Прослушать';
+        playRingtoneButton.textContent = '▶ Прослушать';
       }
     });
+    ringtoneAudio.addEventListener('ended', () => {
+      playRingtoneButton.textContent = '▶ Прослушать';
+    });
 
-    document.getElementById('reset-ringtone-btn').addEventListener('click', () => {
-      localStorage.removeItem('khram_ringtone');
-      customRingtone = null;
-      ringtoneAudio.pause();
-      ringtoneAudio = new Audio();
-      document.getElementById('ringtone-status').textContent = 'Стандартный рингтон';
-      document.getElementById('play-ringtone-btn').textContent = '▶ Прослушать';
+    document.getElementById('reset-ringtone-btn').addEventListener('click', async () => {
+      try {
+        await deleteRingtoneBlob();
+        localStorage.removeItem('khram_ringtone');
+        ringtoneAudio.pause();
+        if (ringtoneObjectUrl) URL.revokeObjectURL(ringtoneObjectUrl);
+        ringtoneObjectUrl = null;
+        customRingtone = null;
+        ringtoneAudio = new Audio();
+        ringtoneStatus.textContent = 'Стандартный рингтон';
+        playRingtoneButton.textContent = '▶ Прослушать';
+        playRingtoneButton.disabled = false;
+      } catch (error) {
+        alert('Не удалось удалить сохранённый рингтон.');
+      }
     });
 
     // КОНТАКТЫ И ПОИСК
