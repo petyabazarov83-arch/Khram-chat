@@ -1276,9 +1276,9 @@ io.on('connection', (socket) => {
           await chatStore.saveBotReply(actor, botReply);
           io.to(actor.uid).emit('chat message', botReply);
         } catch (error) {
-          console.error('Ошибка ответа ИИ-помощника:', error.message);
-          io.to(actor.uid).emit('chat message', {
-            id: 'bot-error-' + Date.now(),
+          console.error('Ошибка ответа ИИ-помощника:', error && error.stack ? error.stack : error);
+          const botError = {
+            id: 'bot-error-' + require('crypto').randomUUID(),
             senderUid: BOT_UID,
             senderName: 'ИИ Помощник 🤖',
             targetUid: actor.uid,
@@ -1286,7 +1286,16 @@ io.on('connection', (socket) => {
             type: 'text',
             content: 'Не удалось получить ответ. Попробуйте позже.',
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          });
+          };
+          try {
+            // Ошибки ИИ тоже должны быть настоящими сообщениями в PostgreSQL:
+            // иначе после обновления они исчезают, а реакции не находят их по ID.
+            await chatStore.saveBotReply(actor, botError);
+            io.to(actor.uid).emit('chat message', botError);
+          } catch (saveError) {
+            console.error('Не удалось сохранить сообщение об ошибке ИИ:', saveError && saveError.stack ? saveError.stack : saveError);
+            socket.emit('chat-error', { error: 'ИИ временно недоступен. Не удалось сохранить сообщение об ошибке; попробуйте позже.' });
+          }
         }
         return;
       }
