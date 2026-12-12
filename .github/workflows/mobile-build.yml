@@ -24,6 +24,26 @@ jobs:
         run: npm install
       - name: Generate Android project
         run: npx cap add android
+      - name: Declare camera and microphone permissions for WebRTC
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          source = manifest.read_text(encoding="utf-8")
+          marker = "<uses-permission android:name=\"android.permission.CAMERA\" />"
+          permissions = """    <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+              <uses-feature android:name="android.hardware.microphone" android:required="false" />"""
+          if marker not in source:
+              end = source.find(">")
+              if end < 0:
+                  raise SystemExit("AndroidManifest.xml has no manifest root element")
+              source = source[:end + 1] + "\n" + permissions + source[end + 1:]
+              manifest.write_text(source, encoding="utf-8")
+          PY
       - name: Sync Capacitor
         run: npx cap sync android
       - uses: actions/setup-java@v4
