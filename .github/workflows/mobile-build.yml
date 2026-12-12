@@ -10,6 +10,13 @@ on:
       - "package.json"
       - "capacitor.config.json"
       - ".github/workflows/mobile-build.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "package.json"
+      - "capacitor.config.json"
+      - ".github/workflows/mobile-build.yml"
 
 jobs:
   android-debug:
