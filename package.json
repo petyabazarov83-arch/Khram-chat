@@ -19,7 +19,8 @@
     "lamejs": "^1.2.1",
     "@capacitor/core": "^7.4.3",
     "@capacitor/android": "^7.4.3",
-    "@capacitor/ios": "^7.4.3"
+    "@capacitor/ios": "^7.4.3",
+    "@capacitor/push-notifications": "^7.0.3"
   },
   "engines": {
     "node": ">=20"
