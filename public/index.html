@@ -264,6 +264,11 @@
       border: 4px solid var(--brand-color); box-shadow: 0 0 25px rgba(0,0,0,0.9);
     }
 
+    .khram-profile-card { width:min(92vw,360px); background:var(--bg-panel); color:var(--text-main); border:1px solid var(--border-color); border-radius:16px; padding:20px; display:flex; flex-direction:column; gap:12px; }
+    .khram-profile-avatar { width:88px; height:88px; border-radius:50%; overflow:hidden; background:var(--brand-color); color:#111; display:grid; place-items:center; font-size:36px; margin:0 auto; }
+    .khram-profile-avatar img { width:100%; height:100%; object-fit:cover; }
+    #call-mini-bar { display:none; position:fixed; z-index:1200; left:12px; right:12px; bottom:max(12px,env(safe-area-inset-bottom)); background:#161b22; color:#fff; border:1px solid #475569; border-radius:14px; padding:10px 12px; align-items:center; justify-content:space-between; gap:10px; box-shadow:0 8px 28px rgba(0,0,0,.4); }
+    #call-mini-bar .call-mini-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
     #call-modal {
       display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: #0d1117;
       flex-direction: column; align-items: center; justify-content: space-between; padding: 16px 10px; z-index: 1000;
@@ -1543,6 +1548,20 @@
     </div>
   </div>
 
+  <!-- Профиль участника группы -->
+  <div id="group-member-profile-modal" class="modal">
+    <div class="khram-profile-card">
+      <div style="display:flex;justify-content:flex-end;"><button type="button" class="btn-icon" id="group-member-profile-close" aria-label="Закрыть">✕</button></div>
+      <div id="group-member-profile-avatar" class="khram-profile-avatar">👤</div>
+      <div style="text-align:center;min-width:0;">
+        <h3 id="group-member-profile-name" style="margin:0 0 6px;">Участник</h3>
+        <div id="group-member-profile-role" style="font-size:12px;color:var(--text-muted);"></div>
+      </div>
+      <div style="font-size:12px;color:var(--text-muted);">UID: <span id="group-member-profile-uid" style="user-select:text;overflow-wrap:anywhere;"></span></div>
+      <button type="button" class="call-btn" id="group-member-profile-message">Написать</button>
+    </div>
+  </div>
+
   <!-- Модалка смены фона -->
   <div id="bg-modal" class="modal">
     <div class="modal-content" style="background:var(--bg-panel); padding:20px; border-radius:12px; border:1px solid var(--border-color); display:flex; flex-direction:column; gap:10px; width:100%; max-width:320px;">
@@ -1560,7 +1579,8 @@
   <div id="call-modal">
     <div id="call-user-info" style="color:#fff; font-size:18px; font-weight:bold; margin-bottom:10px; display:flex; align-items:center; gap:10px;">
       <div id="call-avatar" class="chat-avatar" style="width:40px; height:40px;">👥</div>
-      <span id="call-username">Звонок...</span>
+      <span id="call-username" style="flex:1;min-width:0;">Звонок...</span>
+      <button type="button" id="call-minimize-btn" class="call-btn" style="flex:0 0 auto;padding:7px 10px;" aria-label="Свернуть звонок">—</button>
     </div>
 
     <div class="video-grid" id="video-grid">
@@ -1578,6 +1598,13 @@
       <button id="share-screen-btn" class="call-btn">🖥 Экран</button>
       <button id="accept-call-btn" class="call-btn" style="display:none;">Ответить</button>
       <button id="end-call-btn" class="call-btn danger">Завершить</button>
+    </div>
+  </div>
+  <div id="call-mini-bar" role="status" aria-live="polite">
+    <div class="call-mini-title">📹 Звонок продолжается</div>
+    <div style="display:flex;gap:8px;flex:0 0 auto;">
+      <button type="button" id="call-restore-btn" class="call-btn">Вернуться</button>
+      <button type="button" id="call-mini-end-btn" class="call-btn danger">Завершить</button>
     </div>
   </div>
 
@@ -3855,6 +3882,31 @@
     document.getElementById('group-settings-btn').addEventListener('click', openGroupManagement);
     document.getElementById('close-group-management').addEventListener('click', () => groupManagementModal.classList.remove('active'));
 
+    let selectedGroupMember = null;
+    const groupMemberProfileModal = document.getElementById('group-member-profile-modal');
+    function openGroupMemberProfile(member) {
+      if (!member || !member.uid) return;
+      selectedGroupMember = member;
+      const avatar = document.getElementById('group-member-profile-avatar');
+      avatar.innerHTML = member.avatar
+        ? '<img src="' + escapeHTML(member.avatar) + '" alt="Аватар участника">'
+        : '👤';
+      document.getElementById('group-member-profile-name').textContent = member.name || 'Пользователь';
+      document.getElementById('group-member-profile-role').textContent = member.role === 'owner' ? 'Владелец группы' : member.role === 'admin' ? 'Администратор' : 'Участник';
+      document.getElementById('group-member-profile-uid').textContent = member.uid;
+      document.getElementById('group-member-profile-message').style.display = member.uid === myProfile.uid ? 'none' : 'inline-flex';
+      groupMemberProfileModal.classList.add('active');
+    }
+    document.getElementById('group-member-profile-close').addEventListener('click', () => groupMemberProfileModal.classList.remove('active'));
+    groupMemberProfileModal.addEventListener('click', event => { if (event.target === groupMemberProfileModal) groupMemberProfileModal.classList.remove('active'); });
+    document.getElementById('group-member-profile-message').addEventListener('click', () => {
+      if (!selectedGroupMember || selectedGroupMember.uid === myProfile.uid) return;
+      const member = selectedGroupMember;
+      groupMemberProfileModal.classList.remove('active');
+      groupManagementModal.classList.remove('active');
+      openChat(member.uid, member.name || 'Пользователь', member.avatar || '', false);
+    });
+
     function renderGroupManagement(group) {
       groupManagementData = group;
       const isOwner = group.myRole === 'owner';
@@ -3875,6 +3927,10 @@
       (group.members || []).forEach(member => {
         const row = document.createElement('div');
         row.className = 'group-member-row';
+        row.dataset.memberProfile = member.uid || '';
+        row.style.cursor = 'pointer';
+        row.setAttribute('role', 'button');
+        row.setAttribute('tabindex', '0');
         const avatar = member.avatar
           ? `<div class="chat-avatar" style="width:34px;height:34px;"><img src="${escapeHTML(member.avatar)}" style="width:100%;height:100%;object-fit:cover;"></div>`
           : '<div class="chat-avatar" style="width:34px;height:34px;">👤</div>';
@@ -3912,7 +3968,15 @@
 
     document.getElementById('group-management-members').addEventListener('click', event => {
       const button = event.target.closest('button[data-group-action]');
-      if (!button || !groupManagementData) return;
+      if (!button) {
+        const memberRow = event.target.closest('[data-member-profile]');
+        if (memberRow && groupManagementData) {
+          const member = (groupManagementData.members || []).find(item => item.uid === memberRow.dataset.memberProfile);
+          if (member) openGroupMemberProfile(member);
+        }
+        return;
+      }
+      if (!groupManagementData) return;
       const memberUid = button.dataset.uid;
       const action = button.dataset.groupAction;
       if (action === 'remove') {
@@ -4882,7 +4946,20 @@
       }
     });
 
+    document.getElementById('call-minimize-btn').addEventListener('click', () => {
+      const modal = document.getElementById('call-modal');
+      if (!modal.classList.contains('active')) return;
+      modal.classList.remove('active');
+      document.getElementById('call-mini-bar').style.display = 'flex';
+    });
+    document.getElementById('call-restore-btn').addEventListener('click', () => {
+      document.getElementById('call-mini-bar').style.display = 'none';
+      document.getElementById('call-modal').classList.add('active');
+    });
+    document.getElementById('call-mini-end-btn').addEventListener('click', () => endCall(true));
+
     function endCall(notifyPeer = true) {
+      document.getElementById('call-mini-bar').style.display = 'none';
       stopCallWaitTimer();
       ringtoneAudio.pause();
       ringtoneAudio.currentTime = 0;
