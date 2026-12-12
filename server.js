@@ -1284,6 +1284,7 @@ io.on('connection', (socket) => {
       socket.emit('active-group-calls', myGroups.filter(group => activeGroupCalls.has(group.id)).map(group => group.id));
       const myContacts = await chatStore.getContacts(profile);
       socket.emit('my-contacts', myContacts);
+      socket.emit('unread-counts', await chatStore.getUnreadCounts(profile));
       broadcastOnlineUsers();
     } catch (error) {
       console.error('Не удалось загрузить группы пользователя:', error.message);
@@ -1354,6 +1355,9 @@ io.on('connection', (socket) => {
       } else {
         io.to(message.targetUid).emit('chat message', message);
         io.to(actor.uid).emit('chat message', message);
+        if (message.targetUid !== 'bot-assistant') {
+          io.to(message.targetUid).emit('unread-counts', await chatStore.getUnreadCounts({ uid: message.targetUid }));
+        }
       }
       notifyNewMessage(message).catch(error => console.warn('Ошибка push-уведомления:', error.message));
     } catch (error) {
@@ -1397,6 +1401,9 @@ io.on('connection', (socket) => {
           chatId: actor.uid,
           status: updated.status
         });
+        if (status === 'read') {
+          io.to(actor.uid).emit('unread-counts', await chatStore.getUnreadCounts(actor));
+        }
       }
     } catch (error) {
       console.warn('Не удалось обновить статус сообщения:', error.message);
