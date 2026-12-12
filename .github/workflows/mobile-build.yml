@@ -50,7 +50,7 @@ jobs:
               end = source.find(">")
               if end < 0:
                   raise SystemExit("AndroidManifest.xml has no manifest root element")
-              source = source[:end + 1] + "\\n" + "\\n".join(missing) + source[end + 1:]
+              source = source[:end + 1] + "\n" + "\n".join(missing) + source[end + 1:]
               manifest.write_text(source, encoding="utf-8")
           PY
       - name: Sync Capacitor
