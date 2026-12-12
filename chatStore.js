@@ -97,6 +97,18 @@ function createChatStore(pool, objectStorage = null) {
     return result.rows[0];
   }
 
+  async function getUnreadCounts(actor) {
+    if (!actor || !actor.uid) return {};
+    const result = await pool.query(
+      "SELECT sender_uid AS chat_id, COUNT(*)::int AS count FROM messages " +
+      "WHERE is_group=false AND target_uid=$1 AND sender_uid<>$1 AND sender_uid<>'bot-assistant' " +
+      "AND COALESCE(payload->>'type','')<>'call_event' AND COALESCE(payload->>'status','sent')<>'read' " +
+      "GROUP BY sender_uid",
+      [actor.uid]
+    );
+    return Object.fromEntries(result.rows.map(row => [row.chat_id, row.count]));
+  }
+
   async function getHistory(actor, targetUid, isGroup) {
     if (!actor || !targetUid) throw new Error('Не удалось определить чат.');
     let chatId;
@@ -306,6 +318,6 @@ function createChatStore(pool, objectStorage = null) {
     await pool.query('INSERT INTO hidden_chats (user_uid,chat_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [actor.uid, directChatId(actor.uid, otherUid)]);
   }
 
-  return { saveMessage, toggleMessageReaction, updateMessageStatus, saveBotReply, getHistory, editMessage, deleteMessage, createGroup, getGroups, getGroupDetails, addGroupMembers, removeGroupMember, setGroupAdmin, updateGroup, deleteGroup, hideDirectChat, canSignalTarget, getContacts, addContacts, removeContact };
+  return { saveMessage, toggleMessageReaction, updateMessageStatus, saveBotReply, getUnreadCounts, getHistory, editMessage, deleteMessage, createGroup, getGroups, getGroupDetails, addGroupMembers, removeGroupMember, setGroupAdmin, updateGroup, deleteGroup, hideDirectChat, canSignalTarget, getContacts, addContacts, removeContact };
 }
 module.exports = { createChatStore };
