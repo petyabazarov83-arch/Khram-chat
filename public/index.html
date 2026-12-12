@@ -1621,11 +1621,33 @@
       const isIOSDevice = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
       const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+      const isNativeApp = Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+      const nativePlatform = isNativeApp && typeof window.Capacitor.getPlatform === 'function'
+        ? window.Capacitor.getPlatform()
+        : '';
+
+      function showIOSInstallHelp() {
+        button.disabled = false;
+        button.textContent = 'Как включить уведомления';
+        status.textContent = 'На iPhone открой меню «Поделиться» в Safari → «На экран Домой». Затем запусти Храм с новой иконки и включи уведомления здесь.';
+      }
 
       async function refreshPushState() {
-        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+        // iOS Safari tabs do not expose Web Push; iOS 16.4+ supports it for Home Screen web apps.
+        // Check this before the feature-detection branch to avoid a misleading unsupported-browser error.
+        if (isIOSDevice && !isStandalone) {
+          showIOSInstallHelp();
+          return;
+        }
+        // Android Capacitor WebView needs native Firebase Cloud Messaging, not browser Web Push.
+        if (isNativeApp && nativePlatform === 'android') {
           button.disabled = true;
-          status.textContent = 'Этот браузер не поддерживает push-уведомления.';
+          status.textContent = 'Уведомления Android-приложения подключаются отдельно через Firebase. В этой тестовой сборке они пока не активированы.';
+          return;
+        }
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+          button.disabled = false;
+          status.textContent = 'На этом устройстве Web Push недоступен. Попробуй установить Храм на экран «Домой» (если это iPhone) или открыть его в поддерживаемом браузере.';
           return;
         }
         try {
@@ -1645,12 +1667,16 @@
       button.addEventListener('click', async () => {
         button.disabled = true;
         try {
-          if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-            throw new Error('Этот браузер не поддерживает push-уведомления.');
-          }
           if (isIOSDevice && !isStandalone) {
-            status.textContent = 'На iPhone сначала добавь Храм на экран «Домой» через меню «Поделиться», затем открой его с иконки.';
+            showIOSInstallHelp();
             return;
+          }
+          if (isNativeApp && nativePlatform === 'android') {
+            status.textContent = 'Для Android-приложения требуется подключить Firebase Cloud Messaging. В этой тестовой сборке push пока не активирован.';
+            return;
+          }
+          if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+            throw new Error('Web Push недоступен в этом режиме. Открой Храм в поддерживаемом браузере или установи его на экран «Домой».');
           }
           const registration = await navigator.serviceWorker.register('/sw.js');
           let subscription = await registration.pushManager.getSubscription();
