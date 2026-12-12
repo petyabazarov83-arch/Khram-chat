@@ -119,6 +119,14 @@
     }
     .chat-item:hover { background: var(--bg-panel); }
     .chat-avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: #21262d; display: flex; align-items: center; justify-content: center; font-weight: bold; overflow: hidden; flex-shrink: 0; }
+    .chat-avatar-wrap { position: relative; flex: 0 0 auto; }
+    .chat-unread-badge {
+      position: absolute; top: -4px; right: -5px; min-width: 19px; height: 19px;
+      padding: 0 5px; border-radius: 999px; display: inline-flex; align-items: center;
+      justify-content: center; background: var(--brand-color); color: #111;
+      border: 2px solid var(--bg-main); font-size: 10px; line-height: 1; font-weight: 800;
+      box-sizing: border-box;
+    }
     .status-dot { width: 10px; height: 10px; border-radius: 50%; background: #6e7681; display: inline-block; margin-right: 6px; }
     .status-dot.online { background: #22c55e; }
 
@@ -2672,6 +2680,11 @@
       if (data && data.error) alert(data.error);
     });
     let activeOnlineUids = [];
+    let unreadCounts = {};
+    socket.on('unread-counts', counts => {
+      unreadCounts = counts && typeof counts === 'object' && !Array.isArray(counts) ? counts : {};
+      renderContacts();
+    });
 
     const contactSearchModal = document.getElementById('contact-search-modal');
     const contactSearchInput = document.getElementById('contact-search-input');
@@ -2824,12 +2837,19 @@
 
       contacts.forEach(c => {
         const isOnline = activeOnlineUids.includes(c.uid);
+        const unreadCount = Math.max(0, Number(unreadCounts[c.uid]) || 0);
+        const unreadBadge = unreadCount > 0
+          ? `<span class="chat-unread-badge" aria-label="${unreadCount} непрочитанных сообщений">${unreadCount > 99 ? '99+' : unreadCount}</span>`
+          : '';
         const div = document.createElement('div');
         div.className = 'chat-item dynamic-item';
         div.onclick = () => openChat(c.uid, c.name, c.avatar, false);
         div.innerHTML = `
           <div style="display:flex; align-items:center; gap:12px; flex:1;">
-            <div class="chat-avatar">${c.avatar ? `<img src="${c.avatar}" style="width:100%;height:100%;object-fit:cover;">` : '👤'}</div>
+            <div class="chat-avatar-wrap">
+              <div class="chat-avatar">${c.avatar ? `<img src="${escapeHTML(c.avatar)}" style="width:100%;height:100%;object-fit:cover;">` : '👤'}</div>
+              ${unreadBadge}
+            </div>
             <div>
               <strong>${escapeHTML(c.name)}</strong>
               <div style="font-size:12px; color:var(--text-muted);"><span class="status-dot ${isOnline ? 'online' : ''}"></span>${isOnline ? 'Онлайн' : 'Офлайн'}</div>
@@ -2999,12 +3019,28 @@
       }
     }
 
+    let messagesAutoStickToBottom = true;
+    const messagesViewport = document.getElementById('messages');
+    messagesViewport.addEventListener('scroll', () => {
+      const distanceFromBottom = messagesViewport.scrollHeight - messagesViewport.scrollTop - messagesViewport.clientHeight;
+      messagesAutoStickToBottom = distanceFromBottom < 120;
+    }, { passive: true });
+
+    function scrollMessagesToBottom(force = false) {
+      if (force) messagesAutoStickToBottom = true;
+      if (!messagesAutoStickToBottom) return;
+      requestAnimationFrame(() => {
+        if (messagesAutoStickToBottom) messagesViewport.scrollTop = messagesViewport.scrollHeight;
+      });
+    }
+
     function loadMessagesHistory(targetUid) {
       const messagesContainer = document.getElementById('messages');
+      messagesAutoStickToBottom = true;
       messagesContainer.innerHTML = '';
       const history = sortChatHistory(JSON.parse(localStorage.getItem(getHistoryKey(targetUid)) || '[]'));
       history.forEach(msg => appendMessageToUI(msg));
-      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+      scrollMessagesToBottom(true);
     }
 
     function saveMessageToHistory(targetUid, msg) {
@@ -3098,6 +3134,13 @@
         ${actionsHTML}
       `;
 
+      msgDiv.querySelectorAll('img, video').forEach(media => {
+        if (media.dataset.bottomScrollBound) return;
+        media.dataset.bottomScrollBound = '1';
+        media.addEventListener('load', () => scrollMessagesToBottom(), { once: true });
+        media.addEventListener('loadedmetadata', () => scrollMessagesToBottom(), { once: true });
+      });
+
       if (isNew) {
         const msgTime = messageSortTime(msg);
         const later = Array.from(messagesContainer.children).find(element => {
@@ -3122,7 +3165,7 @@
         imageEl.addEventListener('click', () => window.open(imageEl.src, '_blank', 'noopener'));
       }
 
-      if (isNew || msg.id) messagesContainer.scrollTop = messagesContainer.scrollHeight;
+      if (isNew) scrollMessagesToBottom();
     }
 
     window.jumpToMessage = function(messageId) {
