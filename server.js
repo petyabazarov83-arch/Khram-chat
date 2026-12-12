@@ -174,12 +174,47 @@ app.get('/api/stickers/:id/image', async (req, res) => {
   } catch (error) { res.sendStatus(500); }
 });
 
-app.get('/api/gif/config', auth.httpAuth, (req, res) => {
+app.get('/api/gif/catalog', auth.httpAuth, async (req, res) => {
   const apiKey = String(process.env.GIPHY_API_KEY || '').trim();
-  res.set('Cache-Control', 'no-store');
-  // GIPHY requires Search/Trending API requests from the client.
-  // This key is therefore public to authenticated app users, not a server secret.
-  res.json({ enabled: Boolean(apiKey), apiKey: apiKey || null });
+  const catalogType = String(req.query.type || 'gifs').toLowerCase();
+  const query = String(req.query.q || '').trim().slice(0, 100);
+  if (!['gifs', 'stickers'].includes(catalogType)) {
+    return res.status(400).json({ error: 'Неизвестный тип каталога.' });
+  }
+  if (!apiKey) {
+    return res.status(503).json({ error: 'Каталог GIPHY пока не настроен.' });
+  }
+
+  const endpoint = 'https://api.giphy.com/v1/' + catalogType + (query ? '/search' : '/trending');
+  const params = new URLSearchParams({
+    api_key: apiKey,
+    rating: 'g',
+    lang: 'ru',
+    limit: '18'
+  });
+  if (query) params.set('q', query);
+
+  try {
+    const response = await fetch(endpoint + '?' + params.toString(), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(12000)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      console.error('GIPHY API returned HTTP', response.status);
+      return res.status(502).json({ error: 'GIPHY не ответил успешно. Попробуй ещё раз позже.' });
+    }
+    res.set('Cache-Control', 'no-store');
+    return res.json({ data: Array.isArray(payload.data) ? payload.data : [] });
+  } catch (error) {
+    const timedOut = error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+    console.error('GIPHY catalog request failed:', timedOut ? 'timeout' : (error.message || 'network error'));
+    return res.status(timedOut ? 504 : 502).json({
+      error: timedOut
+        ? 'GIPHY отвечает слишком долго. Попробуй ещё раз.'
+        : 'Не удалось связаться с GIPHY. Проверь подключение и попробуй снова.'
+    });
+  }
 });
 
 
