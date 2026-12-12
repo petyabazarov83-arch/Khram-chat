@@ -169,6 +169,13 @@
       object-fit: cover;
       cursor: pointer;
     }
+    .chat-media-img.chat-sticker-img {
+      width: auto;
+      max-width: min(180px, 55vw);
+      max-height: 180px;
+      object-fit: contain;
+      background: transparent;
+    }
 
     .video-circle-container {
       width: clamp(140px, 45vw, 200px);
@@ -3012,7 +3019,7 @@
       } else if (msg.type === 'file') {
         const safeUrl = escapeHTML(msg.content || '');
         if (msg.fileType && msg.fileType.startsWith('image/')) {
-          contentHTML = `<img src="${safeUrl}" class="chat-media-img" alt="${escapeHTML(msg.fileName || 'Изображение')}">`;
+          contentHTML = `<img src="${safeUrl}" class="chat-media-img${msg.isSticker ? ' chat-sticker-img' : ''}" alt="${escapeHTML(msg.isSticker ? 'Стикер' : (msg.fileName || 'Изображение'))}">`;
         } else {
           contentHTML = `<a href="${safeUrl}" download="${escapeHTML(msg.fileName || 'file')}" style="color:var(--brand-color); text-decoration:underline; font-weight:bold;">📁 ${escapeHTML(msg.fileName || 'Скачать файл')}</a>`;
         }
