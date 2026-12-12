@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createChatStore } = require('../chatStore');
 
-test('saveBotReply stores the bot response in the user's bot chat', async () => {
+test("saveBotReply stores the bot response in the user bot chat", async () => {
   let captured;
   const pool = {
     async query(sql, params) {
