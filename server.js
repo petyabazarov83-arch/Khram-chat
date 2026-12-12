@@ -129,43 +129,9 @@ const auth = createAuth({ app, io });
 app.get('/api/gif/config', auth.httpAuth, (req, res) => {
   const apiKey = String(process.env.GIPHY_API_KEY || '').trim();
   res.set('Cache-Control', 'no-store');
-  res.json({ enabled: Boolean(apiKey) });
-});
-
-// Все обращения к GIPHY выполняются сервером: секретный API-ключ не попадает в браузер.
-app.get('/api/gif/search', auth.httpAuth, async (req, res) => {
-  const apiKey = String(process.env.GIPHY_API_KEY || '').trim();
-  if (!apiKey) return res.status(503).json({ error: 'Каталог GIF пока не подключён.' });
-
-  const query = String(req.query.q || '').trim().slice(0, 100);
-  const mediaType = req.query.type === 'stickers' ? 'stickers' : 'gifs';
-  const endpoint = query
-    ? 'https://api.giphy.com/v1/' + mediaType + '/search'
-    : 'https://api.giphy.com/v1/' + mediaType + '/trending';
-  const params = new URLSearchParams({
-    api_key: apiKey,
-    rating: 'g',
-    lang: 'ru',
-    limit: '18',
-    ...(query ? { q: query } : {})
-  });
-
-  try {
-    const response = await fetch(endpoint + '?' + params.toString(), {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(12000)
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      console.warn('GIPHY API вернул HTTP', response.status);
-      return res.status(502).json({ error: 'Сервис GIF временно недоступен.' });
-    }
-    res.set('Cache-Control', 'no-store');
-    res.json({ data: Array.isArray(data.data) ? data.data : [] });
-  } catch (error) {
-    console.warn('Не удалось связаться с GIPHY:', error.name || 'network error');
-    res.status(502).json({ error: 'Не удалось загрузить каталог GIF.' });
-  }
+  // GIPHY requires Search/Trending API requests from the client.
+  // This key is therefore public to authenticated app users, not a server secret.
+  res.json({ enabled: Boolean(apiKey), apiKey: apiKey || null });
 });
 
 
