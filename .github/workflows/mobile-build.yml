@@ -9,6 +9,7 @@ on:
     paths:
       - "package.json"
       - "capacitor.config.json"
+      - "public/index.html"
       - ".github/workflows/mobile-build.yml"
   pull_request:
     branches:
