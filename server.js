@@ -126,6 +126,54 @@ const io = new Server(server, {
 const users = new Map();
 const { createChatStore } = require('./chatStore');
 const auth = createAuth({ app, io });
+const stickerUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 512 * 1024 } });
+app.get('/api/stickers', auth.httpAuth, async (req, res) => {
+  try {
+    const result = await auth.pool.query('SELECT id,name,mime_type,created_at FROM user_stickers WHERE owner_uid=$1 ORDER BY created_at DESC LIMIT 100', [req.authUser.uid]);
+    res.set('Cache-Control', 'no-store');
+    res.json({ stickers: result.rows.map(row => ({ id: row.id, name: row.name, mimeType: row.mime_type, imageUrl: '/api/stickers/' + row.id + '/image' })) });
+  } catch (error) { res.status(500).json({ error: 'Не удалось загрузить личные стикеры.' }); }
+});
+app.post('/api/stickers', auth.httpAuth, (req, res) => {
+  stickerUpload.single('image')(req, res, async error => {
+    if (error) return res.status(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: 'Изображение должно быть не больше 512 КБ.' });
+    try {
+      if (!req.file || !req.file.buffer) return res.status(400).json({ error: 'Выбери изображение.' });
+      const name = String(req.body.name || 'Мой стикер').trim().slice(0, 40) || 'Мой стикер';
+      const mime = req.file.mimetype;
+      const data = req.file.buffer;
+      const valid = (mime === 'image/png' && data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ||
+        (mime === 'image/jpeg' && data[0] === 255 && data[1] === 216 && data[data.length-2] === 255 && data[data.length-1] === 217) ||
+        (mime === 'image/gif' && data.subarray(0,3).toString('ascii') === 'GIF') ||
+        (mime === 'image/webp' && data.subarray(0,4).toString('ascii') === 'RIFF' && data.subarray(8,12).toString('ascii') === 'WEBP');
+      if (!valid) return res.status(415).json({ error: 'Поддерживаются PNG, JPG, GIF и WebP.' });
+      const count = await auth.pool.query('SELECT COUNT(*)::int AS count FROM user_stickers WHERE owner_uid=$1', [req.authUser.uid]);
+      if (count.rows[0].count >= 100) return res.status(409).json({ error: 'В личной коллекции максимум 100 стикеров.' });
+      const id = crypto.randomUUID();
+      await auth.pool.query('INSERT INTO user_stickers (id,owner_uid,name,mime_type,image_data) VALUES ($1,$2,$3,$4,$5)', [id,req.authUser.uid,name,mime,data]);
+      res.status(201).json({ sticker: { id, name, mimeType: mime, imageUrl: '/api/stickers/' + id + '/image' } });
+    } catch (err) { res.status(500).json({ error: 'Не удалось сохранить стикер.' }); }
+  });
+});
+app.delete('/api/stickers/:id', auth.httpAuth, async (req, res) => {
+  try {
+    const result = await auth.pool.query('DELETE FROM user_stickers WHERE id=$1 AND owner_uid=$2', [String(req.params.id),req.authUser.uid]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Стикер не найден.' });
+    res.json({ ok: true });
+  } catch (error) { res.status(500).json({ error: 'Не удалось удалить стикер.' }); }
+});
+app.get('/api/stickers/:id/image', async (req, res) => {
+  try {
+    if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id))) return res.sendStatus(404);
+    const result = await auth.pool.query('SELECT mime_type,image_data FROM user_stickers WHERE id=$1', [req.params.id]);
+    if (!result.rowCount) return res.sendStatus(404);
+    res.set('Content-Type', result.rows[0].mime_type);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', 'public, max-age=86400, immutable');
+    res.send(result.rows[0].image_data);
+  } catch (error) { res.sendStatus(500); }
+});
+
 app.get('/api/gif/config', auth.httpAuth, (req, res) => {
   const apiKey = String(process.env.GIPHY_API_KEY || '').trim();
   res.set('Cache-Control', 'no-store');
