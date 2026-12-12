@@ -3436,32 +3436,19 @@
       stickerCatalogModal.classList.remove('active');
     }
 
-    async function getGiphyApiKey() {
-      if (gifCatalogEnabled !== null) return gifCatalogApiKey;
-      const headers = { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') };
-      const response = await fetch('/api/gif/config', { headers, cache: 'no-store' });
-      const config = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(config.error || 'Не удалось проверить каталог GIPHY.');
-      gifCatalogEnabled = config.enabled === true;
-      gifCatalogApiKey = typeof config.apiKey === 'string' ? config.apiKey : '';
-      return gifCatalogApiKey;
-    }
-
     async function loadGiphyCatalog(catalogType, query, statusElement, resultsElement, requestId) {
       statusElement.textContent = catalogType === 'stickers' ? 'Ищем стикеры…' : 'Ищем GIF…';
       resultsElement.replaceChildren();
       try {
-        const apiKey = await getGiphyApiKey();
-        if (!apiKey) {
-          statusElement.textContent = 'Каталог пока не подключён. Создателю нужно настроить GIPHY_API_KEY на Render.';
-          return;
-        }
-        const endpoint = 'https://api.giphy.com/v1/' + catalogType + (query ? '/search' : '/trending');
-        const params = new URLSearchParams({ api_key: apiKey, rating: 'g', lang: 'ru', limit: '18' });
+        const params = new URLSearchParams({ type: catalogType });
         if (query) params.set('q', query);
-        const response = await fetch(endpoint + '?' + params.toString(), { headers: { Accept: 'application/json' } });
+        const response = await fetch('/api/gif/catalog?' + params.toString(), {
+          headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(15000)
+        });
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error('GIPHY временно недоступен. Проверь подключение и попробуй позже.');
+        if (!response.ok) throw new Error(payload.error || 'Не удалось загрузить каталог GIPHY.');
         const currentRequest = catalogType === 'stickers' ? stickerCatalogRequest : gifCatalogRequest;
         if (requestId !== currentRequest) return;
         const items = Array.isArray(payload.data) ? payload.data : [];
