@@ -1441,13 +1441,7 @@
         <div id="my-sticker-results" class="sticker-catalog-results"></div>
       </section>
 
-      <form id="sticker-catalog-search" class="sticker-catalog-search">
-        <input id="sticker-catalog-query" class="input-field" maxlength="50" placeholder="Найти стикер..." autocomplete="off" style="min-width:0;flex:1;">
-        <button type="submit" class="call-btn">Найти</button>
-      </form>
-      <div id="sticker-catalog-status" class="gif-catalog-status" role="status" aria-live="polite">Загружаем популярные стикеры…</div>
-      <div id="sticker-catalog-results" class="sticker-catalog-results"></div>
-      <div class="sticker-catalog-footer">Стикеры от GIPHY · Рейтинг G</div>
+
     </div>
   </div>
 
@@ -3497,7 +3491,6 @@
       if (!currentChatUid) return alert('Сначала открой чат.');
       stickerCatalogModal.classList.add('active');
       stickerCatalogRequest++;
-      loadGiphyCatalog('stickers', '', stickerCatalogStatus, stickerCatalogResults, stickerCatalogRequest);
       loadMyStickers();
     }
 
@@ -3545,11 +3538,7 @@
       gifCatalogRequest++;
       loadGiphyCatalog('gifs', document.getElementById('gif-catalog-query').value.trim(), gifCatalogStatus, gifCatalogResults, gifCatalogRequest);
     });
-    document.getElementById('sticker-catalog-search').addEventListener('submit', event => {
-      event.preventDefault();
-      stickerCatalogRequest++;
-      loadGiphyCatalog('stickers', document.getElementById('sticker-catalog-query').value.trim(), stickerCatalogStatus, stickerCatalogResults, stickerCatalogRequest);
-    });
+
 
     document.getElementById('gif-catalog-local-file').addEventListener('click', () => {
       closeGifCatalog();
