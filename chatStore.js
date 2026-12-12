@@ -85,11 +85,16 @@ function createChatStore(pool, objectStorage = null) {
   }
 
   async function saveBotReply(actor, reply) {
+    if (!actor || !actor.uid || !reply || !reply.id || typeof reply.content !== 'string') {
+      throw new Error('Некорректный ответ ИИ-помощника.');
+    }
     const chatId = directChatId(actor.uid, 'bot-assistant');
-    await pool.query(
-      'INSERT INTO messages (id,chat_id,sender_uid,target_uid,is_group,payload) VALUES ($1,$2,$3,$4,false,$5::jsonb) ON CONFLICT (id) DO NOTHING',
+    const result = await pool.query(
+      'INSERT INTO messages (id,chat_id,sender_uid,target_uid,is_group,payload) VALUES ($1,$2,$3,$4,false,$5::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id',
       [reply.id, chatId, actor.uid, actor.uid, JSON.stringify(reply)]
     );
+    if (!result.rowCount) throw new Error('Ответ ИИ-помощника не был сохранён: идентификатор уже существует.');
+    return result.rows[0];
   }
 
   async function getHistory(actor, targetUid, isGroup) {
