@@ -123,6 +123,50 @@ const io = new Server(server, {
   }
 });
 
+
+// Поиск музыки в каталоге Jamendo. Ключ хранится только в переменных Render.
+app.get('/api/music/search', auth.httpAuth, async (req, res) => {
+  const query = String(req.query.q || '').trim().slice(0, 100);
+  if (query.length < 2) return res.status(400).json({ error: 'Введи хотя бы 2 символа для поиска.' });
+  const clientId = String(process.env.JAMENDO_CLIENT_ID || '').trim();
+  if (!clientId) return res.status(503).json({ error: 'Музыкальный каталог ещё подключается. Нужен ключ Jamendo для ХРАМа.' });
+  try {
+    const params = new URLSearchParams({
+      client_id: clientId,
+      format: 'json',
+      limit: '25',
+      search: query,
+      include: 'licenses',
+      audioformat: 'mp31'
+    });
+    const response = await fetch('https://api.jamendo.com/v3.0/tracks/?' + params.toString(), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) return res.status(502).json({ error: 'Музыкальный каталог временно не отвечает.' });
+    const payload = await response.json();
+    if (payload.headers && payload.headers.status === 'failed') {
+      return res.status(502).json({ error: 'Каталог не принял запрос. Проверьте настройки API.' });
+    }
+    const tracks = (Array.isArray(payload.results) ? payload.results : []).map(track => ({
+      id: String(track.id || ''),
+      title: String(track.name || 'Без названия').slice(0, 180),
+      artist: String(track.artist_name || 'Неизвестный исполнитель').slice(0, 120),
+      album: String(track.album_name || '').slice(0, 160),
+      image: typeof track.image === 'string' ? track.image : '',
+      audio: typeof track.audio === 'string' ? track.audio : '',
+      duration: Number.isFinite(Number(track.duration)) ? Number(track.duration) : 0,
+      licenseUrl: typeof track.license_ccurl === 'string' ? track.license_ccurl : '',
+      licenseName: typeof track.license_ccname === 'string' ? track.license_ccname : 'Лицензия указана на странице трека'
+    })).filter(track => track.id && track.audio);
+    res.set('Cache-Control', 'no-store');
+    res.json({ tracks });
+  } catch (error) {
+    console.error('Ошибка поиска музыки:', error.message);
+    res.status(502).json({ error: 'Не удалось выполнить поиск музыки. Попробуй позже.' });
+  }
+});
+
 const users = new Map();
 const { createChatStore } = require('./chatStore');
 const auth = createAuth({ app, io });
