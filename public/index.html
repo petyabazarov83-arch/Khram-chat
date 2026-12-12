@@ -3293,7 +3293,7 @@
     const gifCatalogModal = document.getElementById('gif-catalog-modal');
     const gifCatalogResults = document.getElementById('gif-catalog-results');
     const gifCatalogStatus = document.getElementById('gif-catalog-status');
-    let gifCatalogApiKey = '';
+    let gifCatalogEnabled = null;
     let gifCatalogRequest = 0;
 
     function closeGifCatalog() {
@@ -3305,30 +3305,24 @@
       gifCatalogStatus.textContent = 'Ищем GIF…';
       gifCatalogResults.replaceChildren();
       try {
-        if (!gifCatalogApiKey) {
+        const headers = {
+          Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '')
+        };
+        if (gifCatalogEnabled === null) {
           const configResponse = await fetch('/api/gif/config', {
-            headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') },
+            headers,
             cache: 'no-store'
           });
           const config = await configResponse.json().catch(() => ({}));
           if (!configResponse.ok) throw new Error(config.error || 'Не удалось проверить каталог GIF.');
-          gifCatalogApiKey = typeof config.apiKey === 'string' ? config.apiKey : '';
+          gifCatalogEnabled = config.enabled === true;
         }
-        if (!gifCatalogApiKey) {
+        if (!gifCatalogEnabled) {
           gifCatalogStatus.textContent = 'Каталог пока не подключён. Для запуска создателю нужно настроить GIPHY API в параметрах сервера.';
           return;
         }
-        const endpoint = query
-          ? 'https://api.giphy.com/v1/gifs/search'
-          : 'https://api.giphy.com/v1/gifs/trending';
-        const params = new URLSearchParams({
-          api_key: gifCatalogApiKey,
-          rating: 'g',
-          lang: 'ru',
-          limit: '18',
-          ...(query ? { q: query } : {})
-        });
-        const response = await fetch(endpoint + '?' + params.toString());
+        const endpoint = '/api/gif/search' + (query ? '?q=' + encodeURIComponent(query) : '');
+        const response = await fetch(endpoint, { headers, cache: 'no-store' });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error('Сервис GIF временно недоступен.');
         if (requestId !== gifCatalogRequest) return;
