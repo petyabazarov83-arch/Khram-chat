@@ -267,7 +267,7 @@
     .khram-profile-card { width:min(92vw,360px); background:var(--bg-panel); color:var(--text-main); border:1px solid var(--border-color); border-radius:16px; padding:20px; display:flex; flex-direction:column; gap:12px; }
     .khram-profile-avatar { width:88px; height:88px; border-radius:50%; overflow:hidden; background:var(--brand-color); color:#111; display:grid; place-items:center; font-size:36px; margin:0 auto; }
     .khram-profile-avatar img { width:100%; height:100%; object-fit:cover; }
-    #call-mini-bar { display:none; position:fixed; z-index:1200; left:12px; right:12px; bottom:max(12px,env(safe-area-inset-bottom)); background:#161b22; color:#fff; border:1px solid #475569; border-radius:14px; padding:10px 12px; align-items:center; justify-content:space-between; gap:10px; box-shadow:0 8px 28px rgba(0,0,0,.4); }
+    #call-mini-bar { display:none; position:fixed; z-index:1200; left:12px; right:12px; bottom:calc(76px + env(safe-area-inset-bottom)); background:#161b22; color:#fff; border:1px solid #475569; border-radius:14px; padding:10px 12px; align-items:center; justify-content:space-between; gap:10px; box-shadow:0 8px 28px rgba(0,0,0,.4); }
     #call-mini-bar .call-mini-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
     @media (max-width: 767px) {
       /* На телефонах мини-панель звонка располагается над панелью ввода, не закрывая кнопки чата. */
