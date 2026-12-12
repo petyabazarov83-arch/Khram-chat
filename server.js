@@ -138,9 +138,10 @@ app.get('/api/gif/search', auth.httpAuth, async (req, res) => {
   if (!apiKey) return res.status(503).json({ error: 'Каталог GIF пока не подключён.' });
 
   const query = String(req.query.q || '').trim().slice(0, 100);
+  const mediaType = req.query.type === 'stickers' ? 'stickers' : 'gifs';
   const endpoint = query
-    ? 'https://api.giphy.com/v1/gifs/search'
-    : 'https://api.giphy.com/v1/gifs/trending';
+    ? 'https://api.giphy.com/v1/' + mediaType + '/search'
+    : 'https://api.giphy.com/v1/' + mediaType + '/trending';
   const params = new URLSearchParams({
     api_key: apiKey,
     rating: 'g',
