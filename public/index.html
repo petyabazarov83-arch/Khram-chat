@@ -1425,11 +1425,22 @@
     <div class="sticker-catalog-card">
       <div class="sticker-catalog-heading">
         <div>
-          <h3 id="sticker-catalog-title" style="margin:0;">✨ Каталог стикеров</h3>
+          <h3 id="sticker-catalog-title" style="margin:0;">✨ Стикеры</h3>
           <div class="sticker-catalog-subtitle">Наклейки с прозрачным фоном</div>
         </div>
         <button type="button" class="btn-icon" id="sticker-catalog-close" aria-label="Закрыть каталог стикеров">✕</button>
       </div>
+      <section style="margin:12px 0;padding:12px;border:1px solid var(--border-color);border-radius:12px;">
+        <strong>🧩 Мои стикеры</strong>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
+          <input id="my-sticker-name" class="input-field" maxlength="40" placeholder="Название стикера" style="min-width:0;flex:1;">
+          <button type="button" id="my-sticker-add" class="call-btn">＋ Создать</button>
+          <input type="file" id="my-sticker-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        </div>
+        <div id="my-sticker-status" class="gif-catalog-status" role="status" aria-live="polite">Загрузи PNG, JPG, GIF или WebP (до 512 КБ).</div>
+        <div id="my-sticker-results" class="sticker-catalog-results"></div>
+      </section>
+
       <form id="sticker-catalog-search" class="sticker-catalog-search">
         <input id="sticker-catalog-query" class="input-field" maxlength="50" placeholder="Найти стикер..." autocomplete="off" style="min-width:0;flex:1;">
         <button type="submit" class="call-btn">Найти</button>
@@ -3422,11 +3433,72 @@
       loadGiphyCatalog('gifs', '', gifCatalogStatus, gifCatalogResults, gifCatalogRequest);
     }
 
+    const myStickerResults = document.getElementById('my-sticker-results');
+    const myStickerStatus = document.getElementById('my-sticker-status');
+    async function loadMyStickers() {
+      myStickerStatus.textContent = 'Загружаем твою коллекцию…';
+      myStickerResults.replaceChildren();
+      try {
+        const response = await fetch('/api/stickers', { headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') } });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || 'Не удалось загрузить коллекцию.');
+        const items = Array.isArray(payload.stickers) ? payload.stickers : [];
+        myStickerStatus.textContent = items.length ? 'Нажми на стикер, чтобы отправить его. Удаление — кнопка ×.' : 'Пока пусто. Добавь первый стикер выше.';
+        for (const sticker of items) {
+          const wrap = document.createElement('div');
+          wrap.style.cssText = 'display:inline-flex;flex-direction:column;align-items:center;gap:4px;margin:4px;width:82px;vertical-align:top;';
+          const send = document.createElement('button');
+          send.type = 'button'; send.className = 'sticker-catalog-item'; send.title = 'Отправить ' + sticker.name;
+          const img = document.createElement('img'); img.src = sticker.imageUrl; img.alt = sticker.name; img.loading = 'lazy';
+          send.appendChild(img); send.addEventListener('click', () => sendMySticker(sticker));
+          const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn-secondary'; remove.textContent = '×'; remove.title = 'Удалить стикер';
+          remove.addEventListener('click', () => deleteMySticker(sticker.id));
+          wrap.append(send, remove); myStickerResults.appendChild(wrap);
+        }
+      } catch (error) { myStickerStatus.textContent = error.message || 'Ошибка загрузки.'; }
+    }
+    async function sendMySticker(sticker) {
+      if (!currentChatUid) return;
+      const now = new Date();
+      const msg = { id: 'sticker-' + Date.now() + '-' + Math.random().toString(36).slice(2,7), senderUid: myProfile.uid, senderName: myProfile.username, targetUid: currentChatUid, isGroup: isCurrentGroup, type: 'file', content: sticker.imageUrl, fileName: sticker.name, fileType: sticker.mimeType, fileSize: 0, isSticker: true, timestamp: now.getHours().toString().padStart(2,'0') + ':' + now.getMinutes().toString().padStart(2,'0') };
+      saveMessageToHistory(currentChatUid, msg);
+      appendMessageToUI(msg);
+      socket.emit('chat message', msg);
+      closeStickerCatalog();
+    }
+    async function deleteMySticker(id) {
+      if (!confirm('Удалить этот стикер из личной коллекции?')) return;
+      try {
+        const response = await fetch('/api/stickers/' + encodeURIComponent(id), { method: 'DELETE', headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') } });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || 'Не удалось удалить стикер.');
+        await loadMyStickers();
+      } catch (error) { myStickerStatus.textContent = error.message || 'Ошибка удаления.'; }
+    }
+    document.getElementById('my-sticker-add').addEventListener('click', () => document.getElementById('my-sticker-file').click());
+    document.getElementById('my-sticker-file').addEventListener('change', async event => {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      if (!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type) || file.size > 512 * 1024) { myStickerStatus.textContent = 'Выбери PNG, JPG, GIF или WebP размером до 512 КБ.'; event.target.value = ''; return; }
+      myStickerStatus.textContent = 'Сохраняем стикер…';
+      const form = new FormData(); form.append('image', file); form.append('name', document.getElementById('my-sticker-name').value.trim() || file.name.replace(/\\.[^.]+$/, ''));
+      try {
+        const response = await fetch('/api/stickers', { method: 'POST', headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') }, body: form });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || 'Не удалось создать стикер.');
+        document.getElementById('my-sticker-name').value = '';
+        myStickerStatus.textContent = 'Стикер добавлен в твою коллекцию.';
+        await loadMyStickers();
+      } catch (error) { myStickerStatus.textContent = error.message || 'Ошибка сохранения.'; }
+      finally { event.target.value = ''; }
+    });
+
     function openStickerCatalog() {
       if (!currentChatUid) return alert('Сначала открой чат.');
       stickerCatalogModal.classList.add('active');
       stickerCatalogRequest++;
       loadGiphyCatalog('stickers', '', stickerCatalogStatus, stickerCatalogResults, stickerCatalogRequest);
+      loadMyStickers();
     }
 
     async function sendCatalogMedia(mediaUrl, mediaId, catalogType) {
