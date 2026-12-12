@@ -269,6 +269,18 @@
     .khram-profile-avatar img { width:100%; height:100%; object-fit:cover; }
     #call-mini-bar { display:none; position:fixed; z-index:1200; left:12px; right:12px; bottom:max(12px,env(safe-area-inset-bottom)); background:#161b22; color:#fff; border:1px solid #475569; border-radius:14px; padding:10px 12px; align-items:center; justify-content:space-between; gap:10px; box-shadow:0 8px 28px rgba(0,0,0,.4); }
     #call-mini-bar .call-mini-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+    @media (max-width: 767px) {
+      /* На телефонах мини-панель звонка располагается над панелью ввода, не закрывая кнопки чата. */
+      #call-mini-bar {
+        left: 8px;
+        right: 8px;
+        bottom: calc(76px + env(safe-area-inset-bottom));
+        gap: 6px;
+        padding: 8px;
+      }
+      #call-mini-bar .call-mini-title { font-size: 12px; }
+      #call-mini-bar .call-btn { min-height: 38px; padding: 7px 9px; white-space: nowrap; }
+    }
     #call-modal {
       display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: #0d1117;
       flex-direction: column; align-items: center; justify-content: space-between; padding: 16px 10px; z-index: 1000;
