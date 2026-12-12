@@ -31,7 +31,7 @@ test("saveBotReply stores the bot response in the user bot chat", async () => {
   assert.equal(captured.params[1], 'bot-assistant_user-123');
   assert.equal(captured.params[2], actor.uid);
   assert.equal(captured.params[3], actor.uid);
-  assert.deepEqual(JSON.parse(captured.params[5]), reply);
+  assert.deepEqual(JSON.parse(captured.params[4]), reply);
 });
 
 test('saveBotReply reports when PostgreSQL did not insert the response', async () => {
