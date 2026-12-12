@@ -3521,8 +3521,8 @@
           const previewUrl = preview && preview.url;
           const mediaUrl = original && original.url;
           if (typeof previewUrl !== 'string' || typeof mediaUrl !== 'string' ||
-              !/^https:\/\/media\\d*\\.giphy\\.com\//i.test(previewUrl) ||
-              !/^https:\/\/media\\d*\\.giphy\\.com\//i.test(mediaUrl)) continue;
+              !/^https:\/\/media\d*\.giphy\.com\//i.test(previewUrl) ||
+              !/^https:\/\/media\d*\.giphy\.com\//i.test(mediaUrl)) continue;
           const button = document.createElement('button');
           button.type = 'button';
           button.className = catalogType === 'stickers' ? 'sticker-catalog-item' : 'gif-catalog-item';
