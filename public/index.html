@@ -1406,6 +1406,7 @@
           <span id="audio-timer" class="rec-timer">00:00</span>
           <button class="btn-icon" id="record-circle-btn" title="Видеокружочек">⭕</button>
           <button class="btn-icon" id="send-gif-btn" title="Открыть каталог GIF">GIF</button>
+          <button class="btn-icon" id="open-music-btn" title="Найти и слушать музыку">🎵</button>
           <button class="btn-icon" id="send-sticker-btn" title="Открыть каталог стикеров" aria-label="Стикеры">☻</button>
           <input id="gif-input" type="file" accept="image/gif,.gif" hidden />
           <input id="input" autocomplete="off" placeholder="Сообщение..." />
@@ -1467,6 +1468,34 @@
       </section>
 
 
+    </div>
+  </div>
+
+
+  <div id="music-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="music-modal-title">
+    <div class="gif-catalog-card" style="max-width:560px;width:calc(100% - 24px);max-height:88vh;overflow:auto;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <h3 id="music-modal-title" style="margin:0;">🎵 Музыка — пробный поиск YouTube</h3>
+        <button type="button" class="btn-icon" id="music-close" aria-label="Закрыть музыку">✕</button>
+      </div>
+      <form id="music-search-form" style="display:flex;gap:8px;">
+        <input id="music-search-query" class="input-field" maxlength="100" placeholder="Название песни или исполнитель..." autocomplete="off" style="min-width:0;flex:1;">
+        <button type="submit" class="call-btn">Найти</button>
+      </form>
+      <div id="music-search-status" class="gif-catalog-status" role="status" aria-live="polite">Введи название песни или исполнителя. Это пробная функция.</div>
+      <div id="music-search-results" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;"></div>
+      <div id="music-player-wrap" hidden style="margin-top:12px;">
+        <div id="music-playing-title" style="font-size:13px;font-weight:600;margin-bottom:8px;"></div>
+        <div style="position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden;">
+          <iframe id="music-youtube-player" title="YouTube музыкальный плеер" src="about:blank"
+            style="position:absolute;inset:0;width:100%;height:100%;border:0;"
+            allow="encrypted-media; picture-in-picture; web-share" allowfullscreen
+            referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        </div>
+      </div>
+      <div style="font-size:11px;color:var(--text-muted);text-align:center;margin-top:8px;">
+        Воспроизведение идёт через официальный встроенный плеер YouTube. Доступность зависит от региона и ограничений ролика.
+      </div>
     </div>
   </div>
 
@@ -3423,7 +3452,6 @@
     const stickerCatalogStatus = document.getElementById('sticker-catalog-status');
     const stickerCatalogResults = document.getElementById('sticker-catalog-results');
     const stickerCatalogModal = document.getElementById('sticker-catalog-modal');
-    let gifCatalogEnabled = null;
     let gifCatalogApiKey = '';
     let gifCatalogRequest = 0;
     let stickerCatalogRequest = 0;
@@ -3436,19 +3464,44 @@
       stickerCatalogModal.classList.remove('active');
     }
 
+    async function ensureGiphyApiKey() {
+      if (gifCatalogApiKey) return gifCatalogApiKey;
+      const response = await fetch('/api/gif/config', {
+        headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10000)
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.enabled || !payload.apiKey) {
+        throw new Error(payload.error || 'Каталог GIPHY пока не настроен.');
+      }
+      gifCatalogApiKey = String(payload.apiKey);
+      return gifCatalogApiKey;
+    }
+
     async function loadGiphyCatalog(catalogType, query, statusElement, resultsElement, requestId) {
       statusElement.textContent = catalogType === 'stickers' ? 'Ищем стикеры…' : 'Ищем GIF…';
       resultsElement.replaceChildren();
       try {
-        const params = new URLSearchParams({ type: catalogType });
-        if (query) params.set('q', query);
-        const response = await fetch('/api/gif/catalog?' + params.toString(), {
-          headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') },
+        const apiKey = await ensureGiphyApiKey();
+        const endpoint = 'https://api.giphy.com/v1/' + catalogType + (query ? '/search' : '/trending');
+        const params = new URLSearchParams({
+          api_key: apiKey,
+          rating: 'g',
+          lang: 'ru',
+          limit: '18'
+        });
+        if (query) params.set('q', query.slice(0, 50));
+        const response = await fetch(endpoint + '?' + params.toString(), {
+          headers: { Accept: 'application/json' },
           cache: 'no-store',
           signal: AbortSignal.timeout(15000)
         });
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.error || 'Не удалось загрузить каталог GIPHY.');
+        if (!response.ok || (payload.meta && payload.meta.status !== 200)) {
+          const message = payload.meta && payload.meta.msg;
+          throw new Error(message || 'GIPHY вернул ошибку. Попробуй ещё раз.');
+        }
         const currentRequest = catalogType === 'stickers' ? stickerCatalogRequest : gifCatalogRequest;
         if (requestId !== currentRequest) return;
         const items = Array.isArray(payload.data) ? payload.data : [];
@@ -3591,6 +3644,86 @@
         statusElement.textContent = 'Не удалось отправить: ' + (error.message || error);
       }
     }
+
+
+    const musicModal = document.getElementById('music-modal');
+    const musicStatus = document.getElementById('music-search-status');
+    const musicResults = document.getElementById('music-search-results');
+    const musicPlayer = document.getElementById('music-youtube-player');
+    const musicPlayerWrap = document.getElementById('music-player-wrap');
+    let musicSearchRequest = 0;
+
+    function closeMusicModal() {
+      musicModal.classList.remove('active');
+      musicPlayer.src = 'about:blank';
+      musicPlayerWrap.hidden = true;
+    }
+
+    function openMusicModal() {
+      musicModal.classList.add('active');
+      document.getElementById('music-search-query').focus();
+    }
+
+    async function searchYouTubeMusic(query) {
+      const requestId = ++musicSearchRequest;
+      musicStatus.textContent = 'Ищем песни на YouTube…';
+      musicResults.replaceChildren();
+      musicPlayer.src = 'about:blank';
+      musicPlayerWrap.hidden = true;
+      try {
+        const response = await fetch('/api/music/search?q=' + encodeURIComponent(query), {
+          headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(15000)
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || 'Не удалось выполнить поиск YouTube.');
+        if (requestId !== musicSearchRequest) return;
+        const tracks = Array.isArray(payload.items) ? payload.items : [];
+        if (!tracks.length) {
+          musicStatus.textContent = 'Ничего не найдено. Попробуй другой запрос.';
+          return;
+        }
+        musicStatus.textContent = 'Найдено: ' + tracks.length + '. Нажми на песню для прослушивания.';
+        for (const track of tracks) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.style.cssText = 'display:flex;flex-direction:column;gap:6px;min-width:0;padding:7px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-main);color:var(--text-main);text-align:left;cursor:pointer;';
+          const image = document.createElement('img');
+          image.src = track.thumbnail || '';
+          image.alt = '';
+          image.loading = 'lazy';
+          image.style.cssText = 'width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:7px;background:#111;';
+          const title = document.createElement('span');
+          title.textContent = track.title || 'Без названия';
+          title.style.cssText = 'font-size:12px;font-weight:600;line-height:1.3;';
+          const artist = document.createElement('span');
+          artist.textContent = track.channelTitle || 'YouTube';
+          artist.style.cssText = 'font-size:11px;color:var(--text-muted);';
+          button.append(image, title, artist);
+          button.addEventListener('click', () => {
+            document.getElementById('music-playing-title').textContent = (track.title || 'Музыка') + ' — ' + (track.channelTitle || 'YouTube');
+            musicPlayer.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(track.videoId) + '?playsinline=1&rel=0';
+            musicPlayerWrap.hidden = false;
+          });
+          musicResults.appendChild(button);
+        }
+      } catch (error) {
+        if (requestId === musicSearchRequest) musicStatus.textContent = error.message || 'Ошибка поиска. Попробуй ещё раз.';
+      }
+    }
+
+    document.getElementById('open-music-btn').addEventListener('click', openMusicModal);
+    document.getElementById('music-close').addEventListener('click', closeMusicModal);
+    musicModal.addEventListener('click', event => {
+      if (event.target === musicModal) closeMusicModal();
+    });
+    document.getElementById('music-search-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const query = document.getElementById('music-search-query').value.trim();
+      if (query) searchYouTubeMusic(query);
+    });
+
 
     document.getElementById('send-gif-btn').addEventListener('click', openGifCatalog);
     document.getElementById('send-sticker-btn').addEventListener('click', openStickerCatalog);

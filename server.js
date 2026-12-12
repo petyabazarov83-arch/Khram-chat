@@ -174,45 +174,86 @@ app.get('/api/stickers/:id/image', async (req, res) => {
   } catch (error) { res.sendStatus(500); }
 });
 
-app.get('/api/gif/catalog', auth.httpAuth, async (req, res) => {
+app.get('/api/gif/config', auth.httpAuth, (req, res) => {
   const apiKey = String(process.env.GIPHY_API_KEY || '').trim();
-  const catalogType = String(req.query.type || 'gifs').toLowerCase();
-  const query = String(req.query.q || '').trim().slice(0, 100);
-  if (!['gifs', 'stickers'].includes(catalogType)) {
-    return res.status(400).json({ error: 'Неизвестный тип каталога.' });
-  }
-  if (!apiKey) {
-    return res.status(503).json({ error: 'Каталог GIPHY пока не настроен.' });
-  }
+  res.set('Cache-Control', 'no-store');
+  if (!apiKey) return res.status(503).json({ enabled: false, error: 'Каталог GIPHY пока не настроен.' });
+  // GIPHY requires catalog API requests to be made directly from the client.
+  res.json({ enabled: true, apiKey });
+});
 
-  const endpoint = 'https://api.giphy.com/v1/' + catalogType + (query ? '/search' : '/trending');
-  const params = new URLSearchParams({
-    api_key: apiKey,
-    rating: 'g',
-    lang: 'ru',
-    limit: '18'
-  });
-  if (query) params.set('q', query);
+app.get('/api/music/search', auth.httpAuth, async (req, res) => {
+  const apiKey = String(process.env.YOUTUBE_API_KEY || '').trim();
+  const query = String(req.query.q || '').trim().slice(0, 100);
+  if (!query) return res.status(400).json({ error: 'Введи название песни или исполнителя.' });
+  if (!apiKey) return res.status(503).json({ error: 'Поиск музыки пока не настроен: нужен ключ YouTube Data API.' });
 
   try {
-    const response = await fetch(endpoint + '?' + params.toString(), {
+    const searchParams = new URLSearchParams({
+      key: apiKey,
+      part: 'snippet',
+      type: 'video',
+      videoCategoryId: '10',
+      videoEmbeddable: 'true',
+      safeSearch: 'strict',
+      maxResults: '12',
+      q: query
+    });
+    const searchResponse = await fetch('https://www.googleapis.com/youtube/v3/search?' + searchParams.toString(), {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(12000)
     });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      console.error('GIPHY API returned HTTP', response.status);
-      return res.status(502).json({ error: 'GIPHY не ответил успешно. Попробуй ещё раз позже.' });
+    const searchPayload = await searchResponse.json().catch(() => ({}));
+    if (!searchResponse.ok) {
+      const reason = searchPayload.error && searchPayload.error.errors && searchPayload.error.errors[0] && searchPayload.error.errors[0].reason;
+      console.error('YouTube search API error:', reason || searchResponse.status);
+      return res.status(searchResponse.status === 403 ? 503 : 502).json({
+        error: reason === 'quotaExceeded'
+          ? 'Лимит поиска YouTube на сегодня исчерпан.'
+          : 'YouTube временно не выполнил поиск.'
+      });
     }
+    const ids = (Array.isArray(searchPayload.items) ? searchPayload.items : [])
+      .map(item => item && item.id && item.id.videoId)
+      .filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id));
+    if (!ids.length) return res.json({ items: [] });
+
+    const videoParams = new URLSearchParams({
+      key: apiKey,
+      part: 'status',
+      id: ids.join(','),
+      fields: 'items(id,status(embeddable,madeForKids))'
+    });
+    const videoResponse = await fetch('https://www.googleapis.com/youtube/v3/videos?' + videoParams.toString(), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000)
+    });
+    const videoPayload = await videoResponse.json().catch(() => ({}));
+    if (!videoResponse.ok) {
+      console.error('YouTube video status lookup failed:', videoResponse.status);
+      return res.status(502).json({ error: 'Не удалось проверить доступность роликов YouTube.' });
+    }
+    const allowed = new Map((Array.isArray(videoPayload.items) ? videoPayload.items : [])
+      .filter(item => item && item.status && item.status.embeddable === true && item.status.madeForKids !== true)
+      .map(item => [item.id, item.status]));
+    const items = (Array.isArray(searchPayload.items) ? searchPayload.items : [])
+      .filter(item => item && item.id && allowed.has(item.id.videoId))
+      .map(item => ({
+        videoId: item.id.videoId,
+        title: String(item.snippet && item.snippet.title || '').slice(0, 240),
+        channelTitle: String(item.snippet && item.snippet.channelTitle || '').slice(0, 120),
+        thumbnail: String(item.snippet && item.snippet.thumbnails && (
+          item.snippet.thumbnails.medium && item.snippet.thumbnails.medium.url ||
+          item.snippet.thumbnails.default && item.snippet.thumbnails.default.url
+        ) || '')
+      }));
     res.set('Cache-Control', 'no-store');
-    return res.json({ data: Array.isArray(payload.data) ? payload.data : [] });
+    return res.json({ items });
   } catch (error) {
     const timedOut = error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-    console.error('GIPHY catalog request failed:', timedOut ? 'timeout' : (error.message || 'network error'));
+    console.error('YouTube search request failed:', timedOut ? 'timeout' : (error.message || 'network error'));
     return res.status(timedOut ? 504 : 502).json({
-      error: timedOut
-        ? 'GIPHY отвечает слишком долго. Попробуй ещё раз.'
-        : 'Не удалось связаться с GIPHY. Проверь подключение и попробуй снова.'
+      error: timedOut ? 'YouTube отвечает слишком долго. Попробуй позже.' : 'Не удалось связаться с YouTube.'
     });
   }
 });
