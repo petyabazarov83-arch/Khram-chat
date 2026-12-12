@@ -149,15 +149,26 @@
     .msg-reaction-picker { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
     .msg-reaction-picker button { border:0; background:transparent; padding:3px 5px; font-size:16px; cursor:pointer; }
     #gif-catalog-modal { padding:12px; }
-    .gif-catalog-tabs { display:flex; gap:8px; }
-    .gif-catalog-tab { flex:1; border:1px solid var(--border-color); border-radius:9px; padding:9px; background:var(--bg-main); color:var(--text-main); cursor:pointer; font-weight:600; }
-    .gif-catalog-tab.active { border-color:var(--brand-color); color:var(--brand-color); background:rgba(245,158,11,.10); }
-    .gif-catalog-card { width:min(760px,100%); max-height:min(86dvh,820px); display:flex; flex-direction:column; gap:12px; padding:16px; background:var(--bg-panel); border:1px solid var(--border-color); border-radius:16px; overflow:hidden; }
+    .gif-catalog-card, .sticker-catalog-card { width:min(760px,100%); max-height:min(86dvh,820px); display:flex; flex-direction:column; gap:12px; padding:16px; background:var(--bg-panel); border:1px solid var(--border-color); border-radius:16px; overflow:hidden; }
     .gif-catalog-results { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; overflow:auto; min-height:180px; }
     .gif-catalog-item { min-width:0; border:1px solid var(--border-color); border-radius:10px; background:var(--bg-main); padding:4px; cursor:pointer; }
     .gif-catalog-item img { width:100%; height:112px; object-fit:cover; border-radius:7px; display:block; }
     .gif-catalog-status { color:var(--text-muted); font-size:13px; min-height:20px; }
-    @media(max-width:480px) { .gif-catalog-card { padding:11px; } .gif-catalog-results { grid-template-columns:repeat(2,minmax(0,1fr)); } .gif-catalog-item img { height:105px; } }
+    .sticker-catalog-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .sticker-catalog-subtitle, .sticker-catalog-footer { color:var(--text-muted); font-size:11px; }
+    .sticker-catalog-search { display:flex; gap:8px; }
+    .sticker-catalog-results { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; overflow:auto; min-height:200px; padding:4px; background:var(--bg-main); border-radius:12px; }
+    .sticker-catalog-item { display:flex; align-items:center; justify-content:center; min-width:0; min-height:105px; padding:8px; border:1px solid var(--border-color); border-radius:12px; background:transparent; cursor:pointer; }
+    .sticker-catalog-item img { display:block; width:100%; height:100px; object-fit:contain; }
+    .sticker-catalog-footer { text-align:center; }
+    @media(max-width:480px) {
+      .gif-catalog-card, .sticker-catalog-card { padding:11px; }
+      .gif-catalog-results { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .gif-catalog-item img { height:105px; }
+      .sticker-catalog-results { grid-template-columns:repeat(3,minmax(0,1fr)); }
+      .sticker-catalog-item { min-height:90px; padding:5px; }
+      .sticker-catalog-item img { height:82px; }
+    }
 
 
 
@@ -1370,6 +1381,7 @@
           <span id="audio-timer" class="rec-timer">00:00</span>
           <button class="btn-icon" id="record-circle-btn" title="Видеокружочек">⭕</button>
           <button class="btn-icon" id="send-gif-btn" title="Открыть каталог GIF">GIF</button>
+          <button class="btn-icon" id="send-sticker-btn" title="Открыть каталог стикеров" aria-label="Стикеры">☻</button>
           <input id="gif-input" type="file" accept="image/gif,.gif" hidden />
           <input id="input" autocomplete="off" placeholder="Сообщение..." />
           <button class="btn-icon btn-send" id="send-btn">➔</button>
@@ -1395,21 +1407,36 @@
   <div id="gif-catalog-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="gif-catalog-title">
     <div class="gif-catalog-card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-        <h3 id="gif-catalog-title" style="margin:0;">GIF и стикеры</h3>
-        <button type="button" class="btn-icon" id="gif-catalog-close" aria-label="Закрыть каталог">✕</button>
-      </div>
-      <div class="gif-catalog-tabs" role="tablist" aria-label="Тип медиа">
-        <button type="button" class="gif-catalog-tab active" id="gif-catalog-gifs-tab" role="tab" aria-selected="true">GIF</button>
-        <button type="button" class="gif-catalog-tab" id="gif-catalog-stickers-tab" role="tab" aria-selected="false">Стикеры</button>
+        <h3 id="gif-catalog-title" style="margin:0;">🎞 Каталог GIF</h3>
+        <button type="button" class="btn-icon" id="gif-catalog-close" aria-label="Закрыть каталог GIF">✕</button>
       </div>
       <form id="gif-catalog-search" style="display:flex;gap:8px;">
-        <input id="gif-catalog-query" class="input-field" maxlength="50" placeholder="Найти GIF или стикер..." autocomplete="off" style="min-width:0;flex:1;">
+        <input id="gif-catalog-query" class="input-field" maxlength="50" placeholder="Найти анимацию..." autocomplete="off" style="min-width:0;flex:1;">
         <button type="submit" class="call-btn">Найти</button>
       </form>
       <button type="button" id="gif-catalog-local-file" class="btn-secondary">📁 Отправить GIF с устройства</button>
       <div id="gif-catalog-status" class="gif-catalog-status" role="status" aria-live="polite">Загружаем популярные GIF…</div>
       <div id="gif-catalog-results" class="gif-catalog-results"></div>
-      <div style="font-size:11px;color:var(--text-muted);text-align:center;">Powered by GIPHY · Рейтинг G</div>
+      <div style="font-size:11px;color:var(--text-muted);text-align:center;">GIF от GIPHY · Рейтинг G</div>
+    </div>
+  </div>
+
+  <div id="sticker-catalog-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="sticker-catalog-title">
+    <div class="sticker-catalog-card">
+      <div class="sticker-catalog-heading">
+        <div>
+          <h3 id="sticker-catalog-title" style="margin:0;">✨ Каталог стикеров</h3>
+          <div class="sticker-catalog-subtitle">Наклейки с прозрачным фоном</div>
+        </div>
+        <button type="button" class="btn-icon" id="sticker-catalog-close" aria-label="Закрыть каталог стикеров">✕</button>
+      </div>
+      <form id="sticker-catalog-search" class="sticker-catalog-search">
+        <input id="sticker-catalog-query" class="input-field" maxlength="50" placeholder="Найти стикер..." autocomplete="off" style="min-width:0;flex:1;">
+        <button type="submit" class="call-btn">Найти</button>
+      </form>
+      <div id="sticker-catalog-status" class="gif-catalog-status" role="status" aria-live="polite">Загружаем популярные стикеры…</div>
+      <div id="sticker-catalog-results" class="sticker-catalog-results"></div>
+      <div class="sticker-catalog-footer">Стикеры от GIPHY · Рейтинг G</div>
     </div>
   </div>
 
@@ -3307,140 +3334,152 @@
     const gifCatalogModal = document.getElementById('gif-catalog-modal');
     const gifCatalogResults = document.getElementById('gif-catalog-results');
     const gifCatalogStatus = document.getElementById('gif-catalog-status');
+    const gifCatalogResults = document.getElementById('gif-catalog-results');
+    const gifCatalogModal = document.getElementById('gif-catalog-modal');
+    const stickerCatalogStatus = document.getElementById('sticker-catalog-status');
+    const stickerCatalogResults = document.getElementById('sticker-catalog-results');
+    const stickerCatalogModal = document.getElementById('sticker-catalog-modal');
     let gifCatalogEnabled = null;
     let gifCatalogApiKey = '';
     let gifCatalogRequest = 0;
-    let gifCatalogType = 'gifs';
+    let stickerCatalogRequest = 0;
 
     function closeGifCatalog() {
       gifCatalogModal.classList.remove('active');
     }
 
-    async function loadGifCatalog(query = '', catalogType = gifCatalogType) {
-      gifCatalogType = catalogType;
-      const requestId = ++gifCatalogRequest;
-      gifCatalogStatus.textContent = catalogType === 'stickers' ? 'Ищем стикеры…' : 'Ищем GIF…';
-      gifCatalogResults.replaceChildren();
+    function closeStickerCatalog() {
+      stickerCatalogModal.classList.remove('active');
+    }
+
+    async function getGiphyApiKey() {
+      if (gifCatalogEnabled !== null) return gifCatalogApiKey;
+      const headers = { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') };
+      const response = await fetch('/api/gif/config', { headers, cache: 'no-store' });
+      const config = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(config.error || 'Не удалось проверить каталог GIPHY.');
+      gifCatalogEnabled = config.enabled === true;
+      gifCatalogApiKey = typeof config.apiKey === 'string' ? config.apiKey : '';
+      return gifCatalogApiKey;
+    }
+
+    async function loadGiphyCatalog(catalogType, query, statusElement, resultsElement, requestId) {
+      statusElement.textContent = catalogType === 'stickers' ? 'Ищем стикеры…' : 'Ищем GIF…';
+      resultsElement.replaceChildren();
       try {
-        const headers = {
-          Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '')
-        };
-        if (gifCatalogEnabled === null) {
-          const configResponse = await fetch('/api/gif/config', {
-            headers,
-            cache: 'no-store'
-          });
-          const config = await configResponse.json().catch(() => ({}));
-          if (!configResponse.ok) throw new Error(config.error || 'Не удалось проверить каталог GIF.');
-          gifCatalogEnabled = config.enabled === true;
-          gifCatalogApiKey = typeof config.apiKey === 'string' ? config.apiKey : '';
-        }
-        if (!gifCatalogEnabled || !gifCatalogApiKey) {
-          gifCatalogStatus.textContent = 'Каталог пока не подключён. Создателю нужно настроить GIPHY_API_KEY в параметрах сервера.';
+        const apiKey = await getGiphyApiKey();
+        if (!apiKey) {
+          statusElement.textContent = 'Каталог пока не подключён. Создателю нужно настроить GIPHY_API_KEY на Render.';
           return;
         }
         const endpoint = 'https://api.giphy.com/v1/' + catalogType + (query ? '/search' : '/trending');
-        const params = new URLSearchParams({
-          api_key: gifCatalogApiKey,
-          rating: 'g',
-          lang: 'ru',
-          limit: '18'
-        });
+        const params = new URLSearchParams({ api_key: apiKey, rating: 'g', lang: 'ru', limit: '18' });
         if (query) params.set('q', query);
-        const response = await fetch(endpoint + '?' + params.toString(), {
-          headers: { Accept: 'application/json' }
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error('GIPHY временно недоступен. Проверь API-ключ или попробуй позже.');
-        if (requestId !== gifCatalogRequest) return;
-        const items = Array.isArray(data.data) ? data.data : [];
+        const response = await fetch(endpoint + '?' + params.toString(), { headers: { Accept: 'application/json' } });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error('GIPHY временно недоступен. Проверь подключение и попробуй позже.');
+        const currentRequest = catalogType === 'stickers' ? stickerCatalogRequest : gifCatalogRequest;
+        if (requestId !== currentRequest) return;
+        const items = Array.isArray(payload.data) ? payload.data : [];
         if (!items.length) {
-          gifCatalogStatus.textContent = 'Ничего не найдено. Попробуй другой запрос.';
+          statusElement.textContent = 'Ничего не найдено. Попробуй другой запрос.';
           return;
         }
-        const mediaName = catalogType === 'stickers' ? 'стикер' : 'GIF';
-        gifCatalogStatus.textContent = query
-          ? 'Выбери ' + mediaName + ' для отправки.'
-          : 'Популярные ' + (catalogType === 'stickers' ? 'стикеры' : 'GIF') + '. Выбери понравившееся.';
+        statusElement.textContent = query
+          ? (catalogType === 'stickers' ? 'Выбери стикер для отправки.' : 'Выбери GIF для отправки.')
+          : (catalogType === 'stickers' ? 'Популярные стикеры' : 'Популярные GIF');
         for (const item of items) {
-          const preview = item && item.images && (item.images.fixed_width_small || item.images.preview_gif);
-          const original = item && item.images && (item.images.original || item.images.downsized);
+          const images = item && item.images ? item.images : {};
+          const preview = catalogType === 'stickers'
+            ? (images.fixed_width_small || images.fixed_width || images.original)
+            : (images.fixed_width_small || images.preview_gif || images.fixed_width);
+          const original = images.original || images.downsized || images.fixed_width;
           const previewUrl = preview && preview.url;
-          const gifUrl = original && original.url;
-          if (typeof previewUrl !== 'string' || typeof gifUrl !== 'string' ||
+          const mediaUrl = original && original.url;
+          if (typeof previewUrl !== 'string' || typeof mediaUrl !== 'string' ||
               !/^https:\/\/media\d*\.giphy\.com\//i.test(previewUrl) ||
-              !/^https:\/\/media\d*\.giphy\.com\//i.test(gifUrl)) continue;
+              !/^https:\/\/media\d*\.giphy\.com\//i.test(mediaUrl)) continue;
           const button = document.createElement('button');
           button.type = 'button';
-          button.className = 'gif-catalog-item';
-          button.title = 'Отправить ' + (catalogType === 'stickers' ? 'стикер' : 'GIF');
+          button.className = catalogType === 'stickers' ? 'sticker-catalog-item' : 'gif-catalog-item';
+          button.title = catalogType === 'stickers' ? 'Отправить стикер' : 'Отправить GIF';
           const image = document.createElement('img');
           image.src = previewUrl;
           image.alt = catalogType === 'stickers' ? 'Стикер' : 'GIF';
           image.loading = 'lazy';
           button.appendChild(image);
-          button.addEventListener('click', () => sendCatalogGif(gifUrl, item.id, query, catalogType));
-          gifCatalogResults.appendChild(button);
+          button.addEventListener('click', () => sendCatalogMedia(mediaUrl, item.id, catalogType));
+          resultsElement.appendChild(button);
         }
-        if (!gifCatalogResults.children.length) gifCatalogStatus.textContent = 'Не удалось отобразить медиа из ответа сервиса.';
+        if (!resultsElement.children.length) statusElement.textContent = 'Не удалось отобразить содержимое каталога.';
       } catch (error) {
-        if (requestId === gifCatalogRequest) gifCatalogStatus.textContent = error.message || 'Не удалось загрузить каталог.';
+        const currentRequest = catalogType === 'stickers' ? stickerCatalogRequest : gifCatalogRequest;
+        if (requestId === currentRequest) statusElement.textContent = error.message || 'Не удалось загрузить каталог.';
       }
     }
 
-        async function sendCatalogGif(gifUrl, gifId, query, catalogType = 'gifs') {
+    function openGifCatalog() {
+      if (!currentChatUid) return alert('Сначала открой чат.');
+      gifCatalogModal.classList.add('active');
+      gifCatalogRequest++;
+      loadGiphyCatalog('gifs', '', gifCatalogStatus, gifCatalogResults, gifCatalogRequest);
+    }
+
+    function openStickerCatalog() {
+      if (!currentChatUid) return alert('Сначала открой чат.');
+      stickerCatalogModal.classList.add('active');
+      stickerCatalogRequest++;
+      loadGiphyCatalog('stickers', '', stickerCatalogStatus, stickerCatalogResults, stickerCatalogRequest);
+    }
+
+    async function sendCatalogMedia(mediaUrl, mediaId, catalogType) {
+      const statusElement = catalogType === 'stickers' ? stickerCatalogStatus : gifCatalogStatus;
       if (!currentChatUid) {
-        gifCatalogStatus.textContent = 'Сначала открой чат.';
+        statusElement.textContent = 'Сначала открой чат.';
         return;
       }
       const targetUid = currentChatUid;
       const targetIsGroup = isCurrentGroup;
       const now = new Date();
+      const isSticker = catalogType === 'stickers';
       const msg = {
         id: 'giphy-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
         senderUid: myProfile.uid, senderName: myProfile.username, targetUid, isGroup: targetIsGroup,
-        type: 'file', content: gifUrl,
-        fileName: (catalogType === 'stickers' ? 'giphy-sticker-' : 'giphy-') + String(gifId || 'media') + '.gif',
-        fileType: 'image/gif', fileSize: 0, gifProvider: 'GIPHY', isSticker: catalogType === 'stickers',
+        type: 'file', content: mediaUrl,
+        fileName: (isSticker ? 'giphy-sticker-' : 'giphy-') + String(mediaId || 'media') + '.gif',
+        fileType: 'image/gif', fileSize: 0, gifProvider: 'GIPHY', isSticker,
         timestamp: now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0')
       };
       try {
         saveMessageToHistory(targetUid, msg);
         if (currentChatUid === targetUid) appendMessageToUI(msg);
         socket.emit('chat message', msg);
-        closeGifCatalog();
+        if (isSticker) closeStickerCatalog();
+        else closeGifCatalog();
       } catch (error) {
-        gifCatalogStatus.textContent = 'Не удалось отправить GIF: ' + (error.message || error);
+        statusElement.textContent = 'Не удалось отправить: ' + (error.message || error);
       }
     }
 
-    document.getElementById('send-gif-btn').addEventListener('click', () => {
-      if (!currentChatUid) return alert('Сначала открой чат.');
-      gifCatalogModal.classList.add('active');
-      loadGifCatalog('');
-    });
-    document.getElementById('gif-catalog-gifs-tab').addEventListener('click', () => {
-      document.getElementById('gif-catalog-gifs-tab').classList.add('active');
-      document.getElementById('gif-catalog-stickers-tab').classList.remove('active');
-      document.getElementById('gif-catalog-gifs-tab').setAttribute('aria-selected', 'true');
-      document.getElementById('gif-catalog-stickers-tab').setAttribute('aria-selected', 'false');
-      loadGifCatalog(document.getElementById('gif-catalog-query').value.trim(), 'gifs');
-    });
-    document.getElementById('gif-catalog-stickers-tab').addEventListener('click', () => {
-      document.getElementById('gif-catalog-stickers-tab').classList.add('active');
-      document.getElementById('gif-catalog-gifs-tab').classList.remove('active');
-      document.getElementById('gif-catalog-stickers-tab').setAttribute('aria-selected', 'true');
-      document.getElementById('gif-catalog-gifs-tab').setAttribute('aria-selected', 'false');
-      loadGifCatalog(document.getElementById('gif-catalog-query').value.trim(), 'stickers');
-    });
+    document.getElementById('send-gif-btn').addEventListener('click', openGifCatalog);
+    document.getElementById('send-sticker-btn').addEventListener('click', openStickerCatalog);
     document.getElementById('gif-catalog-close').addEventListener('click', closeGifCatalog);
+    document.getElementById('sticker-catalog-close').addEventListener('click', closeStickerCatalog);
     gifCatalogModal.addEventListener('click', event => {
       if (event.target === gifCatalogModal) closeGifCatalog();
     });
+    stickerCatalogModal.addEventListener('click', event => {
+      if (event.target === stickerCatalogModal) closeStickerCatalog();
+    });
     document.getElementById('gif-catalog-search').addEventListener('submit', event => {
       event.preventDefault();
-      const query = document.getElementById('gif-catalog-query').value.trim();
-      loadGifCatalog(query, gifCatalogType);
+      gifCatalogRequest++;
+      loadGiphyCatalog('gifs', document.getElementById('gif-catalog-query').value.trim(), gifCatalogStatus, gifCatalogResults, gifCatalogRequest);
+    });
+    document.getElementById('sticker-catalog-search').addEventListener('submit', event => {
+      event.preventDefault();
+      stickerCatalogRequest++;
+      loadGiphyCatalog('stickers', document.getElementById('sticker-catalog-query').value.trim(), stickerCatalogStatus, stickerCatalogResults, stickerCatalogRequest);
     });
 
     document.getElementById('gif-catalog-local-file').addEventListener('click', () => {
