@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node server.js",
     "check": "node --check server.js && node --check auth.js && node --check chatStore.js && node --check storage.js && node --check roomData.js && node --check chatAtmosphere.js && node --check voicePreferences.js && node --check timeCapsule.js && node --check boardItem.js && node --check chronicleEntry.js && node --check miniGame.js && node --check public/features.js && node --check public/sw.js",
-    "test": "node --test"
+    "test": "node --test",
+    "mobile:android": "npx cap sync android",
+    "mobile:ios": "npx cap sync ios"
   },
   "dependencies": {
     "express": "^4.18.2",
@@ -14,9 +16,16 @@
     "multer": "^2.0.2",
     "pg": "^8.13.1",
     "web-push": "^3.6.7",
-    "lamejs": "^1.2.1"
+    "lamejs": "^1.2.1",
+    "@capacitor/core": "^7.4.3",
+    "@capacitor/android": "^7.4.3",
+    "@capacitor/ios": "^7.4.3",
+    "@capacitor/push-notifications": "^7.0.3"
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.3"
   }
 }
