@@ -1,38 +1,59 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0b0e14"><title>Настройка создателя — ХРАМ</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14">
+<title>Первоначальная настройка создателя — ХРАМ</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#0b0e14;color:#e6edf3;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-main{width:100%;max-width:420px;padding:26px;background:#161b22;border:1px solid #30363d;border-radius:18px}h1{margin:0 0 8px;color:#f59e0b;letter-spacing:3px}p{color:#9ca3af;font-size:14px;line-height:1.5}button{width:100%;padding:13px;margin-top:12px;border:0;border-radius:9px;background:#f59e0b;color:#17120a;font-weight:700;font-size:15px;cursor:pointer}button:disabled{opacity:.55}#status{min-height:42px;margin-top:12px;font-size:13px;white-space:pre-wrap}
-</style></head>
-<body><main><h1>ХРАМ</h1><p>Первоначальная настройка прав создателя.</p><p id="status">Проверяем доступ…</p><button id="claim" type="button" hidden>Назначить мой аккаунт создателем</button><button id="back" type="button" style="background:#263241;color:#e6edf3">Вернуться в ХРАМ</button></main>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:18px;background:#0b0e14;color:#e6edf3;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:100%;max-width:480px;padding:24px;background:#161b22;border:1px solid #30363d;border-radius:18px}
+h1{margin:0 0 8px;color:#f59e0b;letter-spacing:2px;font-size:22px}p{color:#cbd5e1;font-size:14px;line-height:1.55}
+button,a{display:block;width:100%;padding:13px;margin-top:12px;border:0;border-radius:9px;background:#f59e0b;color:#17120a;font-weight:700;font-size:15px;text-align:center;text-decoration:none;cursor:pointer}
+a.secondary{background:#263241;color:#e6edf3}button:disabled{opacity:.55;cursor:wait}
+#status{min-height:42px;margin-top:14px;font-size:13px;color:#cbd5e1;white-space:pre-wrap;line-height:1.5}
+.note{padding:12px;border:1px solid #394454;border-radius:10px;background:#10151d;font-size:12px;color:#9ca3af}
+</style>
+</head>
+<body><main>
+<h1>🛡 ХРАМ — создатель</h1>
+<p>Эта защищённая страница предназначена для первоначального назначения единственного аккаунта создателя.</p>
+<div id="status" role="status" aria-live="polite">Проверяем вход и право на назначение…</div>
+<button id="claim" type="button" hidden>Назначить мой аккаунт создателем</button>
+<a class="secondary" href="/">Вернуться в ХРАМ</a>
+<p class="note">Назначение возможно только для аккаунта, UID которого заранее указан в OWNER_ACCOUNT_UID, и только если создатель ещё не назначен. Ссылка сама по себе не даёт прав.</p>
+</main>
 <script>
-const status=document.getElementById('status'),button=document.getElementById('claim');
-const token=localStorage.getItem('khram_token')||'';
-document.getElementById('back').onclick=()=>location.replace('/');
-async function check(){
- if(!token){status.textContent='Сначала войдите в свой аккаунт ХРАМ.';return;}
- try{
-  const r=await fetch('/api/owner/bootstrap-status',{headers:{Authorization:'Bearer '+token},cache:'no-store'});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(d.error||'Не удалось проверить доступ.');
-  if(d.isOwner){status.textContent='Этот аккаунт уже имеет права создателя.';return;}
-  if(!d.canClaim){status.textContent='Для этого аккаунта первоначальная настройка недоступна.';return;}
-  status.textContent='Доступ подтверждён для этого аккаунта. Назначение возможно только один раз.';
-  button.hidden=false;
- }catch(e){status.textContent=e.message;}
+const statusEl=document.getElementById('status');
+const claimButton=document.getElementById('claim');
+const token=localStorage.getItem('khram_token');
+async function api(path,options={}){
+  const response=await fetch(path,{...options,cache:'no-store',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token,...(options.headers||{})}});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.error||'Ошибка запроса ('+response.status+').');
+  return data;
 }
-button.onclick=async()=>{
- button.disabled=true;
- try{
-  const r=await fetch('/api/owner/claim',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:'{}'});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(d.error||'Не удалось назначить создателя.');
-  status.textContent='Права создателя назначены. Открываем ХРАМ…';
-  setTimeout(()=>location.replace('/'),700);
- }catch(e){status.textContent=e.message;button.disabled=false;}
-};
+async function check(){
+  if(!token){statusEl.textContent='Сначала войди в свой аккаунт ХРАМ. Затем открой эту ссылку ещё раз.';return;}
+  try{
+    const data=await api('/api/owner/bootstrap-status');
+    if(data.isOwner){statusEl.textContent='Этот аккаунт уже имеет права создателя ХРАМА.';return;}
+    if(data.diagnostics?.ownerExists){statusEl.textContent='В базе уже назначен создатель. Повторное назначение запрещено.';return;}
+    if(!data.diagnostics?.uidConfigured){statusEl.textContent='Переменная OWNER_ACCOUNT_UID на сервере не настроена. Добавь UID своего аккаунта в переменные Railway и дождись перезапуска приложения.';return;}
+    if(!data.diagnostics?.uidMatches){statusEl.textContent='UID текущего аккаунта не совпадает с OWNER_ACCOUNT_UID. Войди именно в тот аккаунт, чей UID указан в Railway.';return;}
+    if(data.canClaim){statusEl.textContent='Проверка пройдена. Этот аккаунт разрешено назначить создателем.';claimButton.hidden=false;return;}
+    statusEl.textContent='Сейчас назначение недоступно. Проверь настройки аккаунта и сервера.';
+  }catch(error){statusEl.textContent=error.message==='Unauthorized'?'Сессия истекла. Войди в ХРАМ заново и открой ссылку.':error.message;}
+}
+claimButton.addEventListener('click',async()=>{
+  claimButton.disabled=true;
+  try{
+    await api('/api/owner/claim',{method:'POST',body:'{}'});
+    localStorage.setItem('khram_role','owner');
+    statusEl.textContent='Готово! Этот аккаунт назначен создателем ХРАМА. Открываем приложение…';
+    claimButton.hidden=true;
+    setTimeout(()=>location.replace('/'),900);
+  }catch(error){statusEl.textContent=error.message;claimButton.disabled=false;}
+});
 check();
 </script></body></html>
