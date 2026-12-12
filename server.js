@@ -1276,9 +1276,9 @@ io.on('connection', (socket) => {
           await chatStore.saveBotReply(actor, botReply);
           io.to(actor.uid).emit('chat message', botReply);
         } catch (error) {
-          console.error('Ошибка ответа ИИ-помощника:', error.message);
-          io.to(actor.uid).emit('chat message', {
-            id: 'bot-error-' + Date.now(),
+          console.error('Ошибка ответа ИИ-помощника:', error && error.stack ? error.stack : error);
+          const botError = {
+            id: 'bot-error-' + require('crypto').randomUUID(),
             senderUid: BOT_UID,
             senderName: 'ИИ Помощник 🤖',
             targetUid: actor.uid,
@@ -1286,7 +1286,16 @@ io.on('connection', (socket) => {
             type: 'text',
             content: 'Не удалось получить ответ. Попробуйте позже.',
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          });
+          };
+          try {
+            // Ошибки ИИ тоже должны быть настоящими сообщениями в PostgreSQL:
+            // иначе после обновления они исчезают, а реакции не находят их по ID.
+            await chatStore.saveBotReply(actor, botError);
+            io.to(actor.uid).emit('chat message', botError);
+          } catch (saveError) {
+            console.error('Не удалось сохранить сообщение об ошибке ИИ:', saveError && saveError.stack ? saveError.stack : saveError);
+            socket.emit('chat-error', { error: 'ИИ временно недоступен. Не удалось сохранить сообщение об ошибке; попробуйте позже.' });
+          }
         }
         return;
       }
@@ -1744,29 +1753,57 @@ async function generateBotResponse(userText, history = []) {
     conversation.push('Пользователь: ' + String(userText || '').slice(0, 4000));
   }
 
-  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-    method: 'POST',
-    headers: {
-      'x-goog-api-key': apiKey,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-      store: false,
-      system_instruction: 'Ты — ИИ-помощник мессенджера ХРАМ. Отвечай на языке пользователя, дружелюбно, ясно и по делу. Учитывай предыдущие сообщения диалога. Если не знаешь ответа, честно скажи об этом и не выдумывай факты.',
-      input: conversation.join('\n\n'),
-      generation_config: {
-        thinking_level: 'low',
-        max_output_tokens: 700,
-        temperature: 0.7
-      }
-    }),
-    signal: AbortSignal.timeout(45000)
-  });
+  const requestBody = {
+    model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+    store: false,
+    system_instruction: 'Ты — ИИ-помощник мессенджера ХРАМ. Отвечай на языке пользователя, дружелюбно, ясно и по делу. Учитывай предыдущие сообщения диалога. Если не знаешь ответа, честно скажи об этом и не выдумывай факты.',
+    input: conversation.join('\n\n'),
+    generation_config: {
+      thinking_level: 'low',
+      max_output_tokens: 700,
+      temperature: 0.7
+    }
+  };
 
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = data?.error?.message || data?.message || ('HTTP ' + response.status);
+  let response;
+  let data = {};
+  // Повторяем только временные сбои сети, ограничения частоты и ошибки сервера Gemini.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': apiKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(45000)
+      });
+      data = await response.json().catch(() => ({}));
+      if (response.ok) break;
+
+      const message = data?.error?.message || data?.message || ('HTTP ' + response.status);
+      const error = new Error('Gemini API HTTP ' + response.status + ': ' + message);
+      error.status = response.status;
+      if (attempt === 0 && [429, 500, 502, 503, 504].includes(response.status)) {
+        console.warn('Временная ошибка Gemini API, повторяем запрос:', error.message);
+        await new Promise(resolve => setTimeout(resolve, 900));
+        continue;
+      }
+      throw error;
+    } catch (error) {
+      const retryableNetworkError = !Number.isInteger(error.status);
+      if (attempt === 0 && retryableNetworkError) {
+        console.warn('Временная сетевая ошибка Gemini API, повторяем запрос:', error.message);
+        await new Promise(resolve => setTimeout(resolve, 900));
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  if (!response || !response.ok) {
+    const message = data?.error?.message || data?.message || 'Gemini API не вернул успешный ответ.';
     throw new Error('Gemini API: ' + message);
   }
 
