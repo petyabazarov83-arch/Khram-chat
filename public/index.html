@@ -3308,6 +3308,7 @@
     const gifCatalogResults = document.getElementById('gif-catalog-results');
     const gifCatalogStatus = document.getElementById('gif-catalog-status');
     let gifCatalogEnabled = null;
+    let gifCatalogApiKey = '';
     let gifCatalogRequest = 0;
     let gifCatalogType = 'gifs';
 
@@ -3332,17 +3333,25 @@
           const config = await configResponse.json().catch(() => ({}));
           if (!configResponse.ok) throw new Error(config.error || 'Не удалось проверить каталог GIF.');
           gifCatalogEnabled = config.enabled === true;
+          gifCatalogApiKey = typeof config.apiKey === 'string' ? config.apiKey : '';
         }
-        if (!gifCatalogEnabled) {
-          gifCatalogStatus.textContent = 'Каталог пока не подключён. Для запуска создателю нужно настроить GIPHY API в параметрах сервера.';
+        if (!gifCatalogEnabled || !gifCatalogApiKey) {
+          gifCatalogStatus.textContent = 'Каталог пока не подключён. Создателю нужно настроить GIPHY_API_KEY в параметрах сервера.';
           return;
         }
-        const params = new URLSearchParams({ type: catalogType });
+        const endpoint = 'https://api.giphy.com/v1/' + catalogType + (query ? '/search' : '/trending');
+        const params = new URLSearchParams({
+          api_key: gifCatalogApiKey,
+          rating: 'g',
+          lang: 'ru',
+          limit: '18'
+        });
         if (query) params.set('q', query);
-        const endpoint = '/api/gif/search?' + params.toString();
-        const response = await fetch(endpoint, { headers, cache: 'no-store' });
+        const response = await fetch(endpoint + '?' + params.toString(), {
+          headers: { Accept: 'application/json' }
+        });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error('Сервис GIF временно недоступен.');
+        if (!response.ok) throw new Error('GIPHY временно недоступен. Проверь API-ключ или попробуй позже.');
         if (requestId !== gifCatalogRequest) return;
         const items = Array.isArray(data.data) ? data.data : [];
         if (!items.length) {
@@ -3354,8 +3363,8 @@
           ? 'Выбери ' + mediaName + ' для отправки.'
           : 'Популярные ' + (catalogType === 'stickers' ? 'стикеры' : 'GIF') + '. Выбери понравившееся.';
         for (const item of items) {
-          const preview = item && item.images && item.images.fixed_width_small;
-          const original = item && item.images && item.images.original;
+          const preview = item && item.images && (item.images.fixed_width_small || item.images.preview_gif);
+          const original = item && item.images && (item.images.original || item.images.downsized);
           const previewUrl = preview && preview.url;
           const gifUrl = original && original.url;
           if (typeof previewUrl !== 'string' || typeof gifUrl !== 'string' ||
@@ -3373,13 +3382,13 @@
           button.addEventListener('click', () => sendCatalogGif(gifUrl, item.id, query, catalogType));
           gifCatalogResults.appendChild(button);
         }
-        if (!gifCatalogResults.children.length) gifCatalogStatus.textContent = 'Не удалось отобразить GIF из ответа сервиса.';
+        if (!gifCatalogResults.children.length) gifCatalogStatus.textContent = 'Не удалось отобразить медиа из ответа сервиса.';
       } catch (error) {
-        if (requestId === gifCatalogRequest) gifCatalogStatus.textContent = error.message || 'Не удалось загрузить каталог GIF.';
+        if (requestId === gifCatalogRequest) gifCatalogStatus.textContent = error.message || 'Не удалось загрузить каталог.';
       }
     }
 
-    async function sendCatalogGif(gifUrl, gifId, query, catalogType = 'gifs') {
+        async function sendCatalogGif(gifUrl, gifId, query, catalogType = 'gifs') {
       if (!currentChatUid) {
         gifCatalogStatus.textContent = 'Сначала открой чат.';
         return;
