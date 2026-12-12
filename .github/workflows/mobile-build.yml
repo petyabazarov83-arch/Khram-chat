@@ -48,9 +48,12 @@ jobs:
           ]
           missing = [item for item in required if item.split('android:name="', 1)[1].split('"', 1)[0] not in source]
           if missing:
-              end = source.find(">")
-              if end < 0:
+              root_start = source.find("<manifest")
+              if root_start < 0:
                   raise SystemExit("AndroidManifest.xml has no manifest root element")
+              end = source.find(">", root_start)
+              if end < 0:
+                  raise SystemExit("AndroidManifest.xml has an incomplete manifest root element")
               source = source[:end + 1] + "\n" + "\n".join(missing) + source[end + 1:]
               manifest.write_text(source, encoding="utf-8")
           PY
