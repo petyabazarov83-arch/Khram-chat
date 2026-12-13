@@ -10,6 +10,13 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.svg">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script type="module">
+    if (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) {
+      import('./capacitor-core/index.js')
+        .then(({ registerPlugin }) => { window.KhramScreenShare = registerPlugin('KhramScreenShare'); })
+        .catch(error => console.error('Не удалось подключить нативную демонстрацию экрана:', error));
+    }
+  </script>
 
   <!-- Подключение PWA Manifest и Client Script для приложений -->
   <link rel="manifest" href="manifest.json">
@@ -4612,7 +4619,7 @@
     let nativeScreenCanvas = null;
 
     async function startNativeAndroidScreenShare() {
-      const bridge = window.Capacitor?.Plugins?.KhramScreenShare;
+      const bridge = window.KhramScreenShare;
       if (!bridge) throw new Error('Нативный модуль демонстрации не найден. Установите новую сборку ХРАМа.');
       nativeScreenCanvas = document.createElement('canvas');
       nativeScreenCanvas.width = 720;
