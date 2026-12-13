@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
+import 'feature_hub.dart';
 
 const apiBase = String.fromEnvironment('KHRAM_API_BASE_URL', defaultValue: 'https://khram-chat-production.up.railway.app');
 
@@ -30,6 +31,14 @@ class Api {
     final headers = <String, String>{};
     if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
     final r = await http.get(uri(path), headers: headers).timeout(const Duration(seconds: 20));
+    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
+    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
+    return data;
+  }
+  static Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body, {bool auth = false}) async {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
+    final r = await http.put(uri(path), headers: headers, body: jsonEncode(body)).timeout(const Duration(seconds: 25));
     final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
     if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
     return data;
@@ -450,6 +459,18 @@ class _MessengerState extends State<Messenger> {
       IconButton(onPressed: () => setState(() => active = null), icon: const Icon(Icons.arrow_back)),
       Expanded(child: Text(active?['name']?.toString() ?? 'Чат', style: const TextStyle(fontWeight: FontWeight.bold))),
       if (active?['isGroup'] != true) IconButton(onPressed: startCall, icon: const Icon(Icons.call, color: Colors.amber)),
+      IconButton(
+        tooltip: 'Функции чата',
+        icon: const Icon(Icons.widgets_outlined),
+        onPressed: () {
+          final chat = active!;
+          Navigator.push(context, MaterialPageRoute(builder: (_) => KhramFeatureHub(
+            targetUid: chat['id'].toString(),
+            isGroup: chat['isGroup'] == true,
+            chatName: chat['name']?.toString() ?? 'Функции чата',
+          )));
+        },
+      ),
     ])),
     Expanded(child: messages.isEmpty ? const Center(child: Text('Начни общение 👋')) : ListView.builder(
       padding: const EdgeInsets.all(12), itemCount: messages.length,
