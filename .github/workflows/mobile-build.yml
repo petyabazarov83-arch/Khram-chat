@@ -41,6 +41,10 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import shutil
+          core_dist = Path("node_modules/@capacitor/core/dist")
+          if not core_dist.exists():
+              raise SystemExit("Capacitor core JavaScript bundle is missing")
+          shutil.copytree(core_dist, Path("public/capacitor-core"), dirs_exist_ok=True)
           root = Path("android/app/src/main")
           java = root / "java/com/khram/messenger"
           java.mkdir(parents=True, exist_ok=True)
