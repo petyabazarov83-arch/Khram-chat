@@ -719,6 +719,11 @@ class _MessengerState extends State<Messenger> {
       ),
     ));
     if (result?['save'] == true) {
+      if (phoneSearchEnabled && phone.text.trim().isEmpty) {
+        snack('Чтобы разрешить поиск по номеру, сначала укажи телефон.');
+        name.dispose(); phone.dispose();
+        return;
+      }
       try {
         final saved = await Api.patch('/api/auth/profile', {
           'username': name.text.trim(),
