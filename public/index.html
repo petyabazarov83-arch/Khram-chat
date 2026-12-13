@@ -4465,13 +4465,15 @@
     let liveKitRoom = null;
     let liveKitActiveCallId = null;
     let incomingLiveKitCallId = null;
+    let earlyLiveKitAccepted = null;
     let liveKitConnectPromise = null;
     let liveKitModulePromise = null;
     const liveKitAudioElements = new Set();
 
     async function loadLiveKitClient() {
       if (!liveKitModulePromise) {
-        liveKitModulePromise = import('https://cdn.jsdelivr.net/npm/livekit-client@2.15.6/+esm');
+        liveKitModulePromise = import('https://cdn.jsdelivr.net/npm/livekit-client@2.15.6/+esm')
+          .catch(() => import('https://esm.sh/livekit-client@2.15.6'));
       }
       return liveKitModulePromise;
     }
@@ -4955,6 +4957,12 @@
           const invitation = await liveKitRequest('/api/livekit/calls', { targetUid });
           activeDirectCallId = invitation.callId;
           liveKitActiveCallId = invitation.callId;
+          if (earlyLiveKitAccepted?.callId === invitation.callId) {
+            const accepted = earlyLiveKitAccepted;
+            earlyLiveKitAccepted = null;
+            activeDirectCallTarget = accepted.fromUid || targetUid;
+            await connectLiveKitCall(invitation.callId);
+          }
           return;
         }
         activeDirectCallId = 'call-' + (window.crypto?.randomUUID?.() || (Date.now() + '-' + Math.random().toString(36).slice(2)));
@@ -4998,7 +5006,12 @@
     });
 
     socket.on('livekit-call-accepted', async data => {
-      if (!data?.callId || data.callId !== activeDirectCallId) return;
+      if (!data?.callId) return;
+      if (!activeDirectCallId) {
+        earlyLiveKitAccepted = data;
+        return;
+      }
+      if (data.callId !== activeDirectCallId) return;
       incomingLiveKitCallId = null;
       activeDirectCallTarget = data.fromUid || activeDirectCallTarget;
       try {
@@ -5175,6 +5188,7 @@
       activeDirectCallTarget = null;
       incomingOfferData = null;
       incomingLiveKitCallId = null;
+      earlyLiveKitAccepted = null;
       liveKitActiveCallId = null;
       if (liveKitRoom) {
         const room = liveKitRoom;
