@@ -145,9 +145,20 @@ jobs:
           ET.register_namespace('android', ns)
           tree = ET.parse(path)
           root = tree.getroot()
-          for name in ['android.permission.INTERNET', 'android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS']:
+          for name in ['android.permission.INTERNET', 'android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION', 'android.permission.POST_NOTIFICATIONS']:
               if not any(node.get(f'{{{ns}}}name') == name for node in root.findall('uses-permission')):
                   ET.SubElement(root, 'uses-permission', {f'{{{ns}}}name': name})
+          application = root.find('application')
+          service_name = 'de.julianassmann.flutter_background.IsolateHolderService'
+          if application is None:
+              raise SystemExit('Android application element not found')
+          if not any(node.get(f'{{{ns}}}name') == service_name for node in application.findall('service')):
+              ET.SubElement(application, 'service', {
+                  f'{{{ns}}}name': service_name,
+                  f'{{{ns}}}enabled': 'true',
+                  f'{{{ns}}}exported': 'false',
+                  f'{{{ns}}}foregroundServiceType': 'mediaProjection',
+              })
           ET.indent(tree, space='    ')
           tree.write(path, encoding='utf-8', xml_declaration=True)
           ET.parse(path)
