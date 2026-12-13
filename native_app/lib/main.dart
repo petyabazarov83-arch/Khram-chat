@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:image/image.dart' as img;
+import 'package:record/record.dart' as audio_record;
+import 'package:path_provider/path_provider.dart';
+import 'package:camera/camera.dart' as camera;
+import 'native_media.dart';
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
@@ -224,13 +229,17 @@ class _MessengerState extends State<Messenger> {
   String? error, callId, caller;
   bool outgoing = false;
   int selectedTab = 0;
+  audio_record.AudioRecorder? voiceRecorder;
+  bool voiceRecording = false;
+  Timer? voiceTimer;
+  int voiceSeconds = 0;
 
   bool get desktopPlatform => defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.macOS;
   @override
   void initState() { super.initState(); connect(); }
   @override
-  void dispose() { socket?.dispose(); input.dispose(); super.dispose(); }
+  void dispose() { voiceTimer?.cancel(); voiceRecorder?.dispose(); socket?.dispose(); input.dispose(); super.dispose(); }
 
   List<Map<String, dynamic>> maps(dynamic value) => value is List
     ? value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
@@ -366,6 +375,119 @@ class _MessengerState extends State<Messenger> {
       });
       snack('Файл отправлен');
     } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+
+  Future<void> recordVoiceMessage() async {
+    if (active == null) return;
+    if (voiceRecording) {
+      voiceTimer?.cancel();
+      String? path;
+      try { path = await voiceRecorder?.stop(); }
+      catch (e) { snack('Не удалось завершить запись: ' + e.toString()); }
+      if (mounted) setState(() => voiceRecording = false);
+      if (path == null || path.isEmpty) return;
+      final targetUid = active?['id']?.toString();
+      final isGroup = active?['isGroup'] == true;
+      if (targetUid == null) return;
+      try {
+        final bytes = await File(path).readAsBytes();
+        if (bytes.isEmpty) throw Exception('Запись получилась пустой.');
+        snack('Отправляем голосовое сообщение…');
+        final uploaded = await Api.uploadFile('voice-message.m4a', bytes);
+        socket?.emit('chat message', {
+          'id': 'audio-' + DateTime.now().microsecondsSinceEpoch.toString(),
+          'targetUid': targetUid, 'isGroup': isGroup,
+          'type': 'audio',
+          'content': uploaded['url']?.toString() ?? '',
+          'storageKey': uploaded['storageKey']?.toString() ?? '',
+          'fileName': uploaded['fileName']?.toString() ?? 'voice-message.m4a',
+          'fileType': uploaded['fileType']?.toString() ?? 'audio/mp4',
+          'fileSize': uploaded['fileSize'] ?? bytes.length,
+        });
+        snack('Голосовое сообщение отправлено');
+      } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+      return;
+    }
+    try {
+      voiceRecorder ??= audio_record.AudioRecorder();
+      if (!await voiceRecorder!.hasPermission()) {
+        snack('Разреши ХРАМу доступ к микрофону.');
+        return;
+      }
+      final directory = await getTemporaryDirectory();
+      final path = directory.path + '/khram-voice-' + DateTime.now().microsecondsSinceEpoch.toString() + '.m4a';
+      await voiceRecorder!.start(
+        const audio_record.RecordConfig(
+          encoder: audio_record.AudioEncoder.aacLc,
+          bitRate: 64000,
+          sampleRate: 24000,
+        ),
+        path: path,
+      );
+      if (!mounted) return;
+      setState(() { voiceRecording = true; voiceSeconds = 0; });
+      voiceTimer?.cancel();
+      voiceTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() => voiceSeconds++);
+      });
+    } catch (e) {
+      snack('Не удалось начать запись: ' + e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> recordVideoNote() async {
+    if (active == null) return;
+    if (desktopPlatform) {
+      snack('Запись видеокружков с камеры пока доступна на Android и iPhone.');
+      return;
+    }
+    final targetUid = active!['id'].toString();
+    final isGroup = active!['isGroup'] == true;
+    try {
+      final file = await Navigator.push<camera.XFile>(
+        context,
+        MaterialPageRoute(builder: (_) => const KhramVideoNotePage()),
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) throw Exception('Запись получилась пустой.');
+      snack('Отправляем видеокружок…');
+      final uploaded = await Api.uploadFile('video-circle.mp4', bytes);
+      socket?.emit('chat message', {
+        'id': 'circle-' + DateTime.now().microsecondsSinceEpoch.toString(),
+        'targetUid': targetUid, 'isGroup': isGroup,
+        'type': 'circle',
+        'content': uploaded['url']?.toString() ?? '',
+        'storageKey': uploaded['storageKey']?.toString() ?? '',
+        'fileName': uploaded['fileName']?.toString() ?? 'video-circle.mp4',
+        'fileType': uploaded['fileType']?.toString() ?? 'video/mp4',
+        'fileSize': uploaded['fileSize'] ?? bytes.length,
+      });
+      snack('Видеокружок отправлен');
+    } catch (e) {
+      snack('Не удалось отправить видеокружок: ' + e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> scanQr() async {
+    if (desktopPlatform) {
+      snack('Сканирование QR камерой пока доступно на Android и iPhone.');
+      return;
+    }
+    final uid = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const KhramQrScannerPage()),
+    );
+    if (uid == null || uid.isEmpty) return;
+    socket?.once('uid-search-result', (d) {
+      if (!mounted || d is! Map || d['user'] == null) { snack('Пользователь не найден'); return; }
+      final user = Map<String, dynamic>.from(d['user'] as Map);
+      open({'id': user['uid'], 'name': user['name'], 'isGroup': false});
+      setState(() => selectedTab = 0);
+    });
+    socket?.once('uid-search-error', (d) => snack(d is Map ? d['error'].toString() : 'Ошибка поиска'));
+    socket?.emit('find-user-by-uid', {'uid': uid});
+    snack('QR распознан. Ищем пользователя…');
   }
 
   void send() {
@@ -824,6 +946,8 @@ class _MessengerState extends State<Messenger> {
     const SizedBox(height: 12),
     FilledButton.icon(onPressed: showMyQr, icon: const Icon(Icons.qr_code_2), label: const Text('Показать мой QR-код')),
     const SizedBox(height: 8),
+    OutlinedButton.icon(onPressed: scanQr, icon: const Icon(Icons.qr_code_scanner), label: const Text('Сканировать QR-код друга')),
+    const SizedBox(height: 8),
     FilledButton.icon(onPressed: editProfile, icon: const Icon(Icons.edit), label: const Text('Изменить профиль')),
     const SizedBox(height: 8),
     OutlinedButton.icon(onPressed: () {
@@ -974,7 +1098,11 @@ class _MessengerState extends State<Messenger> {
                 const SizedBox(width: 8),
                 Flexible(child: Text(m['fileName']?.toString() ?? 'Файл', maxLines: 2, overflow: TextOverflow.ellipsis)),
               ]),
-              if (m['type'] != 'image' && m['type'] != 'file' && m['type'] != 'gif' && m['isSticker'] != true) Text(m['content']?.toString() ?? ''),
+              if (m['type'] == 'audio' && (m['content']?.toString().startsWith('http') ?? false))
+                KhramVoicePlayer(url: m['content'].toString()),
+              if (m['type'] == 'circle' && (m['content']?.toString().startsWith('http') ?? false))
+                KhramVideoNotePlayer(url: m['content'].toString()),
+              if (m['type'] != 'image' && m['type'] != 'file' && m['type'] != 'gif' && m['type'] != 'audio' && m['type'] != 'circle' && m['isSticker'] != true) Text(m['content']?.toString() ?? ''),
               if (m['edited'] == true) const Text('изменено', style: TextStyle(fontSize: 10, color: Colors.white54)),
               if (reactions.isNotEmpty) Wrap(spacing: 4, children: [
                 for (final reaction in reactions)
@@ -988,12 +1116,22 @@ class _MessengerState extends State<Messenger> {
         ));
       },
     )),
-    SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(10, 6, 10, 10), child: Row(children: [
-      IconButton(onPressed: openMediaCatalog, tooltip: 'GIF и стикеры', icon: const Icon(Icons.gif_box_outlined)),
-      IconButton(onPressed: attachFile, tooltip: 'Прикрепить файл', icon: const Icon(Icons.attach_file)),
-      Expanded(child: TextField(controller: input, minLines: 1, maxLines: 5, onSubmitted: (_) => send(),
-        decoration: const InputDecoration(hintText: 'Сообщение…', contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12)))),
-      const SizedBox(width: 8), IconButton.filled(onPressed: send, icon: const Icon(Icons.send)),
+    SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(6, 6, 6, 10), child: Column(mainAxisSize: MainAxisSize.min, children: [
+      if (voiceRecording) Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text('● Идёт запись: 00:' + voiceSeconds.toString().padLeft(2, '0') + ' — нажми микрофон ещё раз, чтобы отправить',
+          style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+      ),
+      Row(children: [
+        IconButton(onPressed: openMediaCatalog, tooltip: 'GIF и стикеры', icon: const Icon(Icons.gif_box_outlined)),
+        IconButton(onPressed: attachFile, tooltip: 'Прикрепить файл', icon: const Icon(Icons.attach_file)),
+        IconButton(onPressed: recordVoiceMessage, tooltip: voiceRecording ? 'Остановить и отправить голосовое' : 'Записать голосовое',
+          color: voiceRecording ? Colors.redAccent : null, icon: Icon(voiceRecording ? Icons.stop_circle : Icons.mic)),
+        IconButton(onPressed: recordVideoNote, tooltip: 'Записать видеокружок', icon: const Icon(Icons.video_camera_front_outlined)),
+        Expanded(child: TextField(controller: input, minLines: 1, maxLines: 5, onSubmitted: (_) => send(),
+          decoration: const InputDecoration(hintText: 'Сообщение…', contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12)))),
+        const SizedBox(width: 4), IconButton.filled(onPressed: send, icon: const Icon(Icons.send)),
+      ]),
     ]))),
   ]);
 }
