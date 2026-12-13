@@ -15,6 +15,7 @@ const { normalizeCapsule } = require('./timeCapsule');
 const { normalizeBoardItem } = require('./boardItem');
 const { normalizeChronicleEntry } = require('./chronicleEntry');
 const { QUESTIONS: MINI_QUIZ_QUESTIONS, normalizeAnswer } = require('./miniGame');
+const { registerLiveKitCalls } = require('./livekitCalls');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -671,6 +672,7 @@ app.get('/readyz', async (req, res) => {
 });
 
 const chatStore = auth.pool ? createChatStore(auth.pool, fileStorage) : null;
+registerLiveKitCalls({ app, io, auth, chatStore });
 
 async function canAccessFeatureChat(actorUid, targetUid, isGroup) {
   if (!actorUid || !targetUid || targetUid.length > 180) return false;
