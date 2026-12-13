@@ -849,6 +849,145 @@ class _MessengerState extends State<Messenger> {
     ],
   ));
 
+  Future<void> reportActiveContact() async {
+    if (active == null || active!['isGroup'] == true) return;
+    const categories = <String, String>{
+      'spam': 'Спам', 'harassment': 'Оскорбления и травля',
+      'impersonation': 'Выдаёт себя за другого',
+      'inappropriate': 'Неприемлемый контент', 'fraud': 'Мошенничество', 'other': 'Другое',
+    };
+    var category = 'spam';
+    final details = TextEditingController();
+    final result = await showDialog<bool>(context: context, builder: (ctx) =>
+      StatefulBuilder(builder: (ctx, refresh) => AlertDialog(
+        title: const Text('Пожаловаться на пользователя'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButtonFormField<String>(
+            value: category, decoration: const InputDecoration(labelText: 'Причина жалобы'),
+            items: categories.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
+            onChanged: (v) => refresh(() => category = v ?? 'spam'),
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: details, maxLines: 4, maxLength: 2000,
+            decoration: const InputDecoration(labelText: 'Подробности (необязательно)')),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Отправить жалобу')),
+        ],
+      )));
+    if (result != true || active == null) { details.dispose(); return; }
+    try {
+      await Api.post('/api/moderation/report', {
+        'targetUid': active!['id'].toString(), 'category': category, 'details': details.text.trim(),
+      }, auth: true);
+      if (mounted) snack('Жалоба отправлена создателю ХРАМа');
+    } catch (e) {
+      if (mounted) snack(e.toString().replaceFirst('Exception: ', ''));
+    } finally { details.dispose(); }
+  }
+
+  Future<void> openModerationPanel() async {
+    try {
+      final access = await Api.get('/api/moderation/access', auth: true);
+      if (access['canViewReports'] != true) {
+        if (mounted) snack('Панель доступна только создателю и назначенным помощникам.');
+        return;
+      }
+      var reports = <Map<String, dynamic>>[];
+      var helpers = <Map<String, dynamic>>[];
+      var loadingPanel = true;
+      String? panelError;
+      final helperUid = TextEditingController();
+      Future<void> reload(StateSetter refresh) async {
+        refresh(() { loadingPanel = true; panelError = null; });
+        try {
+          final result = await Api.get('/api/owner/reports', auth: true);
+          reports = (result['reports'] as List? ?? const []).whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e)).toList();
+          if (access['canManageHelpers'] == true) {
+            final helperResult = await Api.get('/api/owner/helpers', auth: true);
+            helpers = (helperResult['helpers'] as List? ?? const []).whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e)).toList();
+          }
+        } catch (e) { panelError = e.toString().replaceFirst('Exception: ', ''); }
+        refresh(() => loadingPanel = false);
+      }
+      await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) {
+          if (loadingPanel && reports.isEmpty && panelError == null) {
+            Future.microtask(() => reload(refresh));
+          }
+          return AlertDialog(
+            title: Text(access['role'] == 'owner' ? '🛡 Панель создателя' : '🛡 Панель модерации'),
+            content: SizedBox(width: 520, height: 480, child: loadingPanel
+              ? const Center(child: CircularProgressIndicator())
+              : panelError != null ? Center(child: Text(panelError!))
+              : Column(children: [
+                  Row(children: [
+                    Expanded(child: Text('Жалобы: \${reports.length}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                    IconButton(onPressed: () => reload(refresh), icon: const Icon(Icons.refresh), tooltip: 'Обновить'),
+                  ]),
+                  Expanded(child: reports.isEmpty
+                    ? const Center(child: Text('Новых жалоб пока нет'))
+                    : ListView(children: [
+                        for (final report in reports)
+                          Card(child: Padding(padding: const EdgeInsets.all(10), child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('\${report['target_name'] ?? 'Пользователь'} · \${report['category'] ?? ''}',
+                                style: const TextStyle(fontWeight: FontWeight.bold)),
+                              Text('От: \${report['reporter_name'] ?? report['reporter_uid'] ?? 'пользователь'}',
+                                style: const TextStyle(fontSize: 12, color: Colors.white60)),
+                              if ((report['details'] ?? '').toString().isNotEmpty)
+                                Padding(padding: const EdgeInsets.only(top: 6), child: Text(report['details'].toString())),
+                              const SizedBox(height: 8),
+                              Wrap(spacing: 6, children: [
+                                for (final status in const {'reviewing':'В работу','resolved':'Решена','dismissed':'Отклонить'}.entries)
+                                  OutlinedButton(onPressed: () async {
+                                    try {
+                                      await Api.patch('/api/owner/reports/\${report['id']}', {'status': status.key}, auth: true);
+                                      await reload(refresh);
+                                    } catch (e) { refresh(() => panelError = e.toString()); }
+                                  }, child: Text(status.value)),
+                              ]),
+                            ],
+                          ))),
+                      ])),
+                  if (access['canManageHelpers'] == true) ...[
+                    const Divider(),
+                    const Align(alignment: Alignment.centerLeft, child: Text('Помощники создателя', style: TextStyle(fontWeight: FontWeight.bold))),
+                    Row(children: [
+                      Expanded(child: TextField(controller: helperUid, decoration: const InputDecoration(hintText: 'UID помощника'))),
+                      IconButton(icon: const Icon(Icons.person_add), tooltip: 'Назначить помощником', onPressed: () async {
+                        try {
+                          await Api.post('/api/owner/helpers', {'uid': helperUid.text.trim()}, auth: true);
+                          helperUid.clear(); await reload(refresh);
+                        } catch (e) { refresh(() => panelError = e.toString()); }
+                      }),
+                    ]),
+                    SizedBox(height: 90, child: ListView(children: [
+                      for (final helper in helpers)
+                        ListTile(dense: true, title: Text(helper['username']?.toString() ?? helper['user_uid'].toString()),
+                          subtitle: Text(helper['user_uid'].toString()),
+                          trailing: IconButton(icon: const Icon(Icons.person_remove), tooltip: 'Снять помощника', onPressed: () async {
+                            try {
+                              await Api.delete('/api/owner/helpers/\${Uri.encodeComponent(helper['user_uid'].toString())}', auth: true);
+                              await reload(refresh);
+                            } catch (e) { refresh(() => panelError = e.toString()); }
+                          })),
+                    ])),
+                  ],
+                ])),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть'))],
+          );
+        },
+      ));
+      helperUid.dispose();
+    } catch (e) {
+      if (mounted) snack(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
   Future<void> blockActiveContact() async {
     if (active == null || active!['isGroup'] == true) return;
     try {
@@ -1094,6 +1233,13 @@ class _MessengerState extends State<Messenger> {
       subtitle: Text('Ранняя Flutter-версия. Некоторые функции ещё переносятся.'),
     )),
     Card(child: ListTile(
+      leading: const Icon(Icons.shield_outlined, color: Colors.amber),
+      title: const Text('Панель создателя / модерации'),
+      subtitle: const Text('Жалобы и помощники создателя'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: openModerationPanel,
+    )),
+    Card(child: ListTile(
       leading: const Icon(Icons.block),
       title: const Text('Заблокированные пользователи'),
       subtitle: const Text('Просмотр и разблокировка'),
@@ -1259,6 +1405,18 @@ class _MessengerState extends State<Messenger> {
     Material(color: const Color(0xFF151A22), child: Row(children: [
       IconButton(onPressed: () => setState(() => active = null), icon: const Icon(Icons.arrow_back)),
       Expanded(child: Text(active?['name']?.toString() ?? 'Чат', style: const TextStyle(fontWeight: FontWeight.bold))),
+      if (active?['isGroup'] != true && active?['id'] != 'bot-assistant')
+        PopupMenuButton<String>(
+          tooltip: 'Безопасность', icon: const Icon(Icons.shield_outlined),
+          onSelected: (value) async {
+            if (value == 'block') await blockActiveContact();
+            if (value == 'report') await reportActiveContact();
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'block', child: ListTile(dense: true, leading: Icon(Icons.block), title: Text('Заблокировать'))),
+            PopupMenuItem(value: 'report', child: ListTile(dense: true, leading: Icon(Icons.flag_outlined), title: Text('Пожаловаться'))),
+          ],
+        ),
       if (active?['isGroup'] == true) IconButton(onPressed: manageGroup, icon: const Icon(Icons.group), tooltip: 'Участники группы'),
       IconButton(onPressed: startCall, icon: const Icon(Icons.call, color: Colors.amber), tooltip: active?['isGroup'] == true ? 'Групповой звонок' : 'Позвонить'),
       IconButton(
