@@ -28,6 +28,24 @@ jobs:
           cache: true
       - name: Generate Android project
         run: flutter create --platforms=android .
+      - name: Set Android compile SDK 36 for current plugins
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('android/app/build.gradle.kts')
+          if path.exists():
+              source = path.read_text()
+              source = source.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = 36')
+              path.write_text(source)
+          else:
+              path = Path('android/app/build.gradle')
+              if not path.exists():
+                  raise SystemExit('Android app Gradle file was not generated')
+              source = path.read_text()
+              source = source.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 36')
+              path.write_text(source)
+          print('Configured Android compile SDK 36')
+          PY
       - name: Fix missing AndroidX Camera dependency
         run: |
           python3 - <<'PY'
