@@ -4543,6 +4543,10 @@
         });
 
         await room.connect(credentials.url, credentials.token);
+        if (shareScreenBtn) {
+          shareScreenBtn.disabled = true;
+          shareScreenBtn.title = 'Демонстрация экрана через LiveKit будет добавлена отдельно.';
+        }
         for (const track of localStream.getTracks()) {
           await room.localParticipant.publishTrack(track);
         }
@@ -4979,6 +4983,7 @@
     socket.on('livekit-incoming-call', data => {
       if (!data?.callId || !data?.fromUid || activeDirectCallId || activeGroupCallId) return;
       incomingLiveKitCallId = data.callId;
+      liveKitActiveCallId = data.callId;
       activeDirectCallId = data.callId;
       activeDirectCallTarget = data.fromUid;
       activeCallDisplayName = data.fromName || 'Собеседник';
@@ -5178,6 +5183,10 @@
       }
       liveKitAudioElements.forEach(element => element.remove());
       liveKitAudioElements.clear();
+      if (shareScreenBtn) {
+        shareScreenBtn.disabled = false;
+        shareScreenBtn.title = '';
+      }
       incomingGroupCallId = null;
       Object.values(peerConnections).forEach(pc => pc.close());
       Object.keys(peerConnections).forEach(uid => {
