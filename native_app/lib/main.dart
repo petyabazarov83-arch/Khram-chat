@@ -18,7 +18,6 @@ import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'feature_hub.dart';
-import 'personal_room.dart';
 import 'constellation_page.dart';
 
 const apiBase = String.fromEnvironment('KHRAM_API_BASE_URL', defaultValue: 'https://khram-chat-production.up.railway.app');
