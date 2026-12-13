@@ -46,6 +46,54 @@ jobs:
           path.write_text(updated)
           print(f'Configured Android compile SDK 36 in {path}; replacements={count}')
           PY
+      - name: Force Android API 36 for all Flutter plugin modules
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          candidates = [Path('android/build.gradle.kts'), Path('android/build.gradle')]
+          path = next((p for p in candidates if p.exists()), None)
+          if path is None:
+              raise SystemExit('Android root Gradle file was not generated')
+          source = path.read_text()
+          marker = 'KHRAM_ALL_MODULES_COMPILE_SDK_36'
+          if marker not in source:
+              if path.suffix == '.kts':
+                  source += f"""
+
+          // {marker}: keep Flutter plugin Android modules on API 36 too.
+          subprojects {{
+              afterEvaluate {{
+                  val androidExtension = extensions.findByName("android")
+                  if (androidExtension != null) {{
+                      val setter = androidExtension.javaClass.methods.firstOrNull {{
+                          (it.name == "setCompileSdk" || it.name == "setCompileSdkVersion" || it.name == "compileSdkVersion") &&
+                          it.parameterCount == 1
+                      }} ?: throw GradleException("Cannot set compileSdk for $name")
+                      setter.invoke(androidExtension, 36)
+                  }}
+              }}
+          }}
+          """
+              else:
+                  source += f"""
+
+          // {marker}: keep Flutter plugin Android modules on API 36 too.
+          subprojects {{
+              afterEvaluate {{
+                  def androidExtension = extensions.findByName('android')
+                  if (androidExtension != null) {{
+                      def setter = androidExtension.class.methods.find {{
+                          (it.name in ['setCompileSdk', 'setCompileSdkVersion', 'compileSdkVersion']) && it.parameterCount == 1
+                      }}
+                      if (setter == null) throw new GradleException("Cannot set compileSdk for $name")
+                      setter.invoke(androidExtension, 36)
+                  }}
+              }}
+          }}
+          """
+              path.write_text(source)
+          print(f'Configured API 36 for all Android subprojects in {path}')
+          PY
       - name: Fix missing AndroidX Camera dependency
         run: |
           python3 - <<'PY'
