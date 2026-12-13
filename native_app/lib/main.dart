@@ -214,7 +214,41 @@ class _MessengerState extends State<Messenger> {
     s.on('my-groups', (d) { if (mounted) setState(() => groups = maps(d)); });
     s.on('unread-counts', (d) { if (mounted && d is Map) setState(() => unread = d.map((k,v) => MapEntry(k.toString(), (v as num).toInt()))); });
     s.on('chat-history', (d) {
-      if (mounted && d is Map && active != null && d['chatId'] == active!['id']) setState(() => messages = maps(d['history']));
+      if (mounted && d is Map && active != null && d['chatId'] == active!['id']) {
+        final history = maps(d['history']);
+        setState(() => messages = history);
+        if (active!['isGroup'] != true) {
+          for (final message in history) {
+            if (message['senderUid'] != profile['uid'] && message['id'] != null) {
+              s.emit('message-read', {'msgId': message['id'], 'targetUid': message['senderUid']});
+            }
+          }
+        }
+      }
+    });
+    s.on('message-edited', (d) {
+      if (mounted && d is Map && active != null && d['chatId'] == active!['id']) {
+        setState(() {
+          messages = messages.map((m) => m['id'] == d['msgId'] ? {...m, 'content': d['newContent'], 'edited': true} : m).toList();
+        });
+      }
+    });
+    s.on('message-deleted', (d) {
+      if (mounted && d is Map) setState(() => messages.removeWhere((m) => m['id'] == d['msgId']));
+    });
+    s.on('message-reactions-updated', (d) {
+      if (mounted && d is Map && active != null && d['chatId'] == active!['id']) {
+        setState(() {
+          messages = messages.map((m) => m['id'] == d['msgId'] ? {...m, 'reactions': d['reactions']} : m).toList();
+        });
+      }
+    });
+    s.on('message-status', (d) {
+      if (mounted && d is Map) {
+        setState(() {
+          messages = messages.map((m) => m['id'] == d['msgId'] ? {...m, 'status': d['status']} : m).toList();
+        });
+      }
     });
     s.on('chat message', (d) {
       if (!mounted || d is! Map) return;
@@ -493,6 +527,44 @@ class _MessengerState extends State<Messenger> {
           )),
     ]);
   }
+  Future<void> messageActions(Map<String, dynamic> message) async {
+    final mine = message['senderUid'] == profile['uid'];
+    final choice = await showModalBottomSheet<String>(context: context, builder: (ctx) => SafeArea(child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final emoji in ['👍','❤️','😂','😮','😢','🔥'])
+          ListTile(leading: Text(emoji, style: const TextStyle(fontSize: 24)), title: Text('Поставить реакцию $emoji'),
+            onTap: () => Navigator.pop(ctx, 'react:$emoji')),
+        if (mine) ListTile(leading: const Icon(Icons.edit), title: const Text('Изменить сообщение'), onTap: () => Navigator.pop(ctx, 'edit')),
+        if (mine) ListTile(leading: const Icon(Icons.delete_outline, color: Colors.redAccent), title: const Text('Удалить сообщение'), onTap: () => Navigator.pop(ctx, 'delete')),
+      ],
+    )));
+    if (choice == null || active == null) return;
+    final targetUid = active!['id'].toString();
+    final isGroup = active!['isGroup'] == true;
+    if (choice.startsWith('react:')) {
+      socket?.emit('toggle-message-reaction', {'msgId': message['id'], 'targetUid': targetUid, 'isGroup': isGroup, 'emoji': choice.substring(6)});
+    } else if (choice == 'edit') {
+      final editor = TextEditingController(text: message['content']?.toString() ?? '');
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Изменить сообщение'),
+        content: TextField(controller: editor, maxLines: 5, maxLength: 100000),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить'))],
+      ));
+      if (ok == true && editor.text.trim().isNotEmpty) {
+        socket?.emit('edit-message', {'msgId': message['id'], 'targetUid': targetUid, 'isGroup': isGroup, 'newContent': editor.text.trim()});
+        setState(() {
+          messages = messages.map((m) => m['id'] == message['id'] ? {...m, 'content': editor.text.trim(), 'edited': true} : m).toList();
+        });
+      }
+      editor.dispose();
+    } else if (choice == 'delete') {
+      socket?.emit('delete-message', {'msgId': message['id'], 'targetUid': targetUid, 'isGroup': isGroup});
+      setState(() => messages.removeWhere((m) => m['id'] == message['id']));
+    }
+  }
+
   Widget chatPage() => Column(children: [
     Material(color: const Color(0xFF151A22), child: Row(children: [
       IconButton(onPressed: () => setState(() => active = null), icon: const Icon(Icons.arrow_back)),
@@ -515,11 +587,25 @@ class _MessengerState extends State<Messenger> {
       padding: const EdgeInsets.all(12), itemCount: messages.length,
       itemBuilder: (ctx, i) {
         final m = messages[i]; final mine = m['senderUid'] == profile['uid'];
-        return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: Container(
-          constraints: const BoxConstraints(maxWidth: 320), margin: const EdgeInsets.symmetric(vertical: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-          decoration: BoxDecoration(color: mine ? const Color(0xFF4A3516) : const Color(0xFF1B2635), borderRadius: BorderRadius.circular(14)),
-          child: Text(m['content']?.toString() ?? ''),
+        final reactions = (m['reactions'] as List? ?? const []).whereType<Map>().toList();
+        return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: GestureDetector(
+          onLongPress: () => messageActions(m),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 320), margin: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+            decoration: BoxDecoration(color: mine ? const Color(0xFF4A3516) : const Color(0xFF1B2635), borderRadius: BorderRadius.circular(14)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(m['content']?.toString() ?? ''),
+              if (m['edited'] == true) const Text('изменено', style: TextStyle(fontSize: 10, color: Colors.white54)),
+              if (reactions.isNotEmpty) Wrap(spacing: 4, children: [
+                for (final reaction in reactions)
+                  Chip(visualDensity: VisualDensity.compact, label: Text('${reaction['emoji']} ${(reaction['users'] as List? ?? const []).length}', style: const TextStyle(fontSize: 11))),
+              ]),
+              if (mine && m['status'] != null) Align(alignment: Alignment.centerRight, child: Text(
+                m['status'] == 'read' ? 'Прочитано' : m['status'] == 'delivered' ? 'Доставлено' : '',
+                style: const TextStyle(fontSize: 10, color: Colors.white54))),
+            ]),
+          ),
         ));
       },
     )),
