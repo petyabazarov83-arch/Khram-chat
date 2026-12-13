@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
@@ -295,7 +296,7 @@ class _MessengerState extends State<Messenger> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
-    final wide = desktopPlatform || constraints.maxWidth >= 900;
+    final wide = constraints.maxWidth >= 900;
     return Scaffold(
       appBar: AppBar(
         title: Text(selectedTab == 0 ? 'ХРАМ' : selectedTab == 1 ? 'Профиль' : 'Настройки',
@@ -379,8 +380,8 @@ class _MessengerState extends State<Messenger> {
         onPressed: () {
           final uid = profile['uid']?.toString() ?? '';
           if (uid.isNotEmpty) {
-            // UID is selectable on desktop and can be copied from the context menu.
-            snack('Выдели UID и скопируй его');
+            Clipboard.setData(ClipboardData(text: uid));
+            snack('UID скопирован');
           }
         }),
     )),
