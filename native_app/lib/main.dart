@@ -366,10 +366,10 @@ class _MessengerState extends State<Messenger> {
       if (!mounted) return;
       await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
         title: Text(details['name']?.toString() ?? 'Участники группы'),
-        content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SizedBox(width: 420, height: 380, child: Column(children: [
           Text('Твоя роль: ${details['myRole'] ?? 'участник'}'),
           const SizedBox(height: 8),
-          Flexible(child: ListView(shrinkWrap: true, children: [
+          Expanded(child: ListView(children: [
             for (final member in (details['members'] as List? ?? const []).whereType<Map>())
               ListTile(
                 dense: true,
