@@ -837,12 +837,12 @@ class _MessengerState extends State<Messenger> {
               if ((m['type'] == 'gif' || m['isSticker'] == true) && (m['content']?.toString().startsWith('http') ?? false))
                 ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['content'].toString(), width: 220, height: 190, fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Text('Не удалось загрузить анимацию'))),
-              if (m['type'] == 'file') Row(mainAxisSize: MainAxisSize.min, children: [
+              if (m['type'] == 'file' && m['isSticker'] != true) Row(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.insert_drive_file_outlined, size: 20),
                 const SizedBox(width: 8),
                 Flexible(child: Text(m['fileName']?.toString() ?? 'Файл', maxLines: 2, overflow: TextOverflow.ellipsis)),
               ]),
-              if (m['type'] != 'image' && m['type'] != 'file') Text(m['content']?.toString() ?? ''),
+              if (m['type'] != 'image' && m['type'] != 'file' && m['type'] != 'gif' && m['isSticker'] != true) Text(m['content']?.toString() ?? ''),
               if (m['edited'] == true) const Text('изменено', style: TextStyle(fontSize: 10, color: Colors.white54)),
               if (reactions.isNotEmpty) Wrap(spacing: 4, children: [
                 for (final reaction in reactions)
