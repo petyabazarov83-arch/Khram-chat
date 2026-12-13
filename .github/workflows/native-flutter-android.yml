@@ -1,0 +1,56 @@
+name: Khram Native Android
+on:
+  push:
+    branches:
+      - feature/khram-native-app
+  pull_request:
+    branches: [main]
+    paths:
+      - "native_app/**"
+      - ".github/workflows/native-flutter-android.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-debug:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android project
+        run: flutter create --platforms=android .
+      - name: Install packages
+        run: flutter pub get
+      - name: Add Android permissions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          path = Path('android/app/src/main/AndroidManifest.xml')
+          ns = 'http://schemas.android.com/apk/res/android'
+          ET.register_namespace('android', ns)
+          tree = ET.parse(path)
+          root = tree.getroot()
+          for name in ['android.permission.INTERNET', 'android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS']:
+              if not any(node.get(f'{{{ns}}}name') == name for node in root.findall('uses-permission')):
+                  ET.SubElement(root, 'uses-permission', {f'{{{ns}}}name': name})
+          ET.indent(tree, space='    ')
+          tree.write(path, encoding='utf-8', xml_declaration=True)
+          ET.parse(path)
+          PY
+      - name: Analyze
+        run: flutter analyze
+      - name: Build debug APK
+        run: flutter build apk --debug --dart-define=KHRAM_API_BASE_URL=https://khram-chat-production.up.railway.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: khram-native-android-debug
+          path: native_app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
