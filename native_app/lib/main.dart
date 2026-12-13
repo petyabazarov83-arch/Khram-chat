@@ -584,7 +584,7 @@ class _MessengerState extends State<Messenger> {
         title: Text(selectedTab == 0 ? 'ХРАМ' : selectedTab == 1 ? 'Профиль' : 'Настройки',
           style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
         actions: [
-          if (selectedTab == 0) IconButton(onPressed: findUid, icon: const Icon(Icons.person_search), tooltip: 'Найти по UID'),
+          if (selectedTab == 0) IconButton(onPressed: findUid, icon: const Icon(Icons.person_search), tooltip: 'Найти контакт'),
           if (selectedTab == 0) IconButton(onPressed: createGroup, icon: const Icon(Icons.group_add), tooltip: 'Создать группу'),
           if (wide) IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Выйти'),
         ],
@@ -787,9 +787,15 @@ class _MessengerState extends State<Messenger> {
 
   Widget profilePage() => ListView(padding: const EdgeInsets.all(24), children: [
     Center(child: Column(children: [
-      CircleAvatar(radius: 42, child: Text(
-        (profile['name'] ?? profile['username'] ?? 'Х').toString().characters.first.toUpperCase(),
-        style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold))),
+      CircleAvatar(
+        radius: 42,
+        backgroundImage: (profile['avatar']?.toString().startsWith('data:image/') == true)
+          ? MemoryImage(base64Decode(profile['avatar'].toString().substring(profile['avatar'].toString().indexOf(',') + 1)))
+          : null,
+        child: (profile['avatar']?.toString().startsWith('data:image/') == true) ? null : Text(
+          (profile['name'] ?? profile['username'] ?? 'Х').toString().characters.first.toUpperCase(),
+          style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold)),
+      ),
       const SizedBox(height: 12),
       Text(profile['name']?.toString() ?? profile['username']?.toString() ?? 'Пользователь',
         style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
