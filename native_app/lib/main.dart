@@ -897,6 +897,7 @@ class _MessengerState extends State<Messenger> {
       var reports = <Map<String, dynamic>>[];
       var helpers = <Map<String, dynamic>>[];
       var loadingPanel = true;
+      var initialLoadStarted = false;
       String? panelError;
       final helperUid = TextEditingController();
       Future<void> reload(StateSetter refresh) async {
@@ -915,7 +916,8 @@ class _MessengerState extends State<Messenger> {
       }
       await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
         builder: (ctx, refresh) {
-          if (loadingPanel && reports.isEmpty && panelError == null) {
+          if (!initialLoadStarted) {
+            initialLoadStarted = true;
             Future.microtask(() => reload(refresh));
           }
           return AlertDialog(
