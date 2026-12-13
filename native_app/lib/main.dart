@@ -1,0 +1,386 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:livekit_client/livekit_client.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+
+const apiBase = String.fromEnvironment('KHRAM_API_BASE_URL', defaultValue: 'https://khram-chat-production.up.railway.app');
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const KhramApp());
+}
+
+class Api {
+  static const storage = FlutterSecureStorage();
+  static String? token;
+  static Uri uri(String path) => Uri.parse(apiBase + path);
+  static Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body, {bool auth = false}) async {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
+    final r = await http.post(uri(path), headers: headers, body: jsonEncode(body)).timeout(const Duration(seconds: 25));
+    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
+    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
+    return data;
+  }
+  static Future<Map<String, dynamic>> get(String path, {bool auth = false}) async {
+    final headers = <String, String>{};
+    if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
+    final r = await http.get(uri(path), headers: headers).timeout(const Duration(seconds: 20));
+    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
+    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
+    return data;
+  }
+  static Future<void> save(String value) async { token = value; await storage.write(key: 'khram_session', value: value); }
+  static Future<void> clear() async { token = null; await storage.delete(key: 'khram_session'); }
+}
+
+class KhramApp extends StatelessWidget {
+  const KhramApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'ХРАМ',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      brightness: Brightness.dark,
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFF59E0B), brightness: Brightness.dark),
+      scaffoldBackgroundColor: const Color(0xFF0B0E14),
+      useMaterial3: true,
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: const Color(0xFF171D27),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+    ),
+    home: const Gate(),
+  );
+}
+
+class Gate extends StatefulWidget {
+  const Gate({super.key});
+  @override
+  State<Gate> createState() => _GateState();
+}
+class _GateState extends State<Gate> {
+  bool loading = true;
+  bool signed = false;
+  @override
+  void initState() {
+    super.initState();
+    restore();
+  }
+  Future<void> restore() async {
+    try {
+      Api.token = await Api.storage.read(key: 'khram_session');
+      if (Api.token != null) { await Api.get('/api/auth/me', auth: true); signed = true; }
+    } catch (_) { await Api.clear(); }
+    if (mounted) setState(() => loading = false);
+  }
+  @override
+  Widget build(BuildContext context) => loading
+    ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+    : signed ? const Messenger() : AuthPage(onDone: () => setState(() => signed = true));
+}
+
+class AuthPage extends StatefulWidget {
+  const AuthPage({super.key, required this.onDone});
+  final VoidCallback onDone;
+  @override
+  State<AuthPage> createState() => _AuthPageState();
+}
+class _AuthPageState extends State<AuthPage> {
+  final login = TextEditingController();
+  final password = TextEditingController();
+  final phone = TextEditingController();
+  final ownerCode = TextEditingController();
+  bool register = false, busy = false;
+  String? error;
+  @override
+  void dispose() { login.dispose(); password.dispose(); phone.dispose(); ownerCode.dispose(); super.dispose(); }
+  Future<void> submit() async {
+    setState(() { busy = true; error = null; });
+    try {
+      final result = await Api.post(register ? '/api/auth/register' : '/api/auth/login', {
+        'username': login.text.trim(), 'password': password.text,
+        if (register && phone.text.trim().isNotEmpty) 'phone': phone.text.trim(),
+        if (register && ownerCode.text.trim().isNotEmpty) 'ownerSetupCode': ownerCode.text.trim(),
+      });
+      await Api.save(result['token'].toString());
+      if (register && result['recoveryCode'] != null && mounted) {
+        await showDialog<void>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(
+          title: const Text('Сохрани резервный код'),
+          content: SelectableText('Запиши этот код в надёжное место. Он понадобится для восстановления доступа.\n\n' + result['recoveryCode'].toString()),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Я сохранил'))],
+        ));
+      }
+      widget.onDone();
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+    } finally { if (mounted) setState(() => busy = false); }
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(child: Center(child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 430),
+      child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
+        const SizedBox(height: 32),
+        const Icon(Icons.forum_rounded, size: 64, color: Color(0xFFF59E0B)),
+        const SizedBox(height: 12),
+        const Text('Х Р А М', textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: 4)),
+        const SizedBox(height: 8),
+        Text(register ? 'Создать аккаунт' : 'Войти в мессенджер', textAlign: TextAlign.center),
+        const SizedBox(height: 28),
+        TextField(controller: login, textInputAction: TextInputAction.next, decoration: const InputDecoration(labelText: 'Логин')),
+        const SizedBox(height: 12),
+        TextField(controller: password, obscureText: true, decoration: InputDecoration(labelText: 'Пароль', helperText: register ? 'От 10 до 128 символов' : null)),
+        if (register) ...[
+          const SizedBox(height: 12),
+          TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Телефон (необязательно)')),
+          const SizedBox(height: 12),
+          TextField(controller: ownerCode, decoration: const InputDecoration(labelText: 'Код создателя (необязательно)')),
+        ],
+        if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
+        const SizedBox(height: 20),
+        FilledButton(onPressed: busy ? null : submit, child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: busy ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(register ? 'Зарегистрироваться' : 'Войти'),
+        )),
+        TextButton(onPressed: busy ? null : () => setState(() { register = !register; error = null; }),
+          child: Text(register ? 'У меня уже есть аккаунт' : 'Создать новый аккаунт')),
+        const SizedBox(height: 18),
+        const Text('Подключение к серверу ХРАМа', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12)),
+      ]),
+    ))),
+  );
+}
+
+class Messenger extends StatefulWidget {
+  const Messenger({super.key});
+  @override
+  State<Messenger> createState() => _MessengerState();
+}
+class _MessengerState extends State<Messenger> {
+  io.Socket? socket;
+  Map<String, dynamic> profile = {};
+  List<Map<String, dynamic>> contacts = [], groups = [], messages = [];
+  Map<String, int> unread = {};
+  Map<String, dynamic>? active;
+  final input = TextEditingController();
+  bool loading = true;
+  String? error, callId, caller;
+  bool outgoing = false;
+  @override
+  void initState() { super.initState(); connect(); }
+  @override
+  void dispose() { socket?.dispose(); input.dispose(); super.dispose(); }
+
+  List<Map<String, dynamic>> maps(dynamic value) => value is List
+    ? value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+    : <Map<String, dynamic>>[];
+
+  void connect() async {
+    try { profile = (await Api.get('/api/auth/me', auth: true))['user'] as Map<String, dynamic>; }
+    catch (e) { if (mounted) setState(() { loading = false; error = e.toString(); }); return; }
+    final s = io.io(apiBase, <String, dynamic>{
+      'transports': ['websocket'], 'autoConnect': false, 'auth': {'token': Api.token}, 'reconnection': true,
+    });
+    socket = s;
+    s.onConnect((_) { s.emit('register'); if (mounted) setState(() { loading = false; error = null; }); });
+    s.onConnectError((e) { if (mounted) setState(() { loading = false; error = 'Нет соединения: ' + e.toString(); }); });
+    s.on('my-contacts', (d) { if (mounted) setState(() => contacts = maps(d)); });
+    s.on('my-groups', (d) { if (mounted) setState(() => groups = maps(d)); });
+    s.on('unread-counts', (d) { if (mounted && d is Map) setState(() => unread = d.map((k,v) => MapEntry(k.toString(), (v as num).toInt()))); });
+    s.on('chat-history', (d) {
+      if (mounted && d is Map && active != null && d['chatId'] == active!['id']) setState(() => messages = maps(d['history']));
+    });
+    s.on('chat message', (d) {
+      if (!mounted || d is! Map) return;
+      final m = Map<String, dynamic>.from(d);
+      if (active != null && (m['targetUid'] == active!['id'] || m['senderUid'] == active!['id'])) setState(() => messages.add(m));
+    });
+    s.on('livekit-incoming-call', (d) {
+      if (d is Map && mounted) {
+        callId = d['callId'].toString(); caller = d['fromName']?.toString() ?? 'Контакт'; outgoing = false;
+        showIncoming(callId!);
+      }
+    });
+    s.on('livekit-call-accepted', (d) { if (d is Map && d['callId'] == callId) joinCall(callId!); });
+    s.on('livekit-call-timeout', (_) { if (mounted) { setState(() { callId = null; caller = null; }); snack('Нет ответа'); } });
+    s.on('livekit-call-ended', (d) { if (mounted && d is Map && d['callId'] == callId) setState(() { callId = null; caller = null; }); });
+    s.on('chat-error', (d) { if (d is Map) snack(d['error'].toString()); });
+    s.connect();
+  }
+
+  void snack(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
+  void open(Map<String, dynamic> chat) {
+    setState(() { active = chat; messages = []; });
+    socket?.emit('get-chat-history', {'targetUid': chat['id'], 'isGroup': chat['isGroup'] == true});
+  }
+  void send() {
+    final text = input.text.trim();
+    if (text.isEmpty || active == null) return;
+    socket?.emit('chat message', {
+      'id': 'native-' + DateTime.now().microsecondsSinceEpoch.toString(),
+      'targetUid': active!['id'], 'isGroup': active!['isGroup'] == true,
+      'type': 'text', 'content': text,
+    });
+    input.clear();
+  }
+  Future<void> findUid() async {
+    final c = TextEditingController();
+    final uid = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Найти по UID'),
+      content: TextField(controller: c, decoration: const InputDecoration(hintText: 'user-...')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Найти')),
+      ],
+    ));
+    c.dispose();
+    if (uid == null || uid.isEmpty) return;
+    socket?.once('uid-search-result', (d) {
+      if (!mounted || d is! Map || d['user'] == null) { snack('Пользователь не найден'); return; }
+      final u = Map<String, dynamic>.from(d['user'] as Map);
+      open({'id': u['uid'], 'name': u['name'], 'isGroup': false});
+    });
+    socket?.once('uid-search-error', (d) => snack(d['error'].toString()));
+    socket?.emit('find-user-by-uid', {'uid': uid});
+  }
+  Future<void> startCall() async {
+    if (active == null || active!['isGroup'] == true) { snack('Пока доступны личные звонки; групповые добавим следующим этапом.'); return; }
+    try {
+      final result = await Api.post('/api/livekit/calls', {'targetUid': active!['id']}, auth: true);
+      callId = result['callId'].toString(); caller = active!['name']?.toString() ?? 'Контакт'; outgoing = true;
+      if (mounted) setState(() {});
+      snack('Вызываем ' + caller!);
+    } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+  Future<void> showIncoming(String id) async {
+    final accepted = await showDialog<bool>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(
+      title: const Text('Входящий звонок'), content: Text('Звонит: ' + (caller ?? 'Контакт')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отклонить')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Ответить')),
+      ],
+    ));
+    if (accepted == true) socket?.emit('livekit-call-accept', {'callId': id});
+    else { socket?.emit('livekit-call-decline', {'callId': id}); if (mounted) setState(() { callId = null; caller = null; }); }
+  }
+  Future<void> joinCall(String id) async {
+    try {
+      final data = await Api.post('/api/livekit/token', {'callId': id}, auth: true);
+      final room = Room();
+      await room.connect(data['url'].toString(), data['token'].toString());
+      await room.localParticipant?.setMicrophoneEnabled(true);
+      await room.localParticipant?.setCameraEnabled(true);
+      if (!mounted) { await room.disconnect(); return; }
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(room: room, title: caller ?? 'Звонок')));
+      await room.disconnect();
+      socket?.emit('livekit-call-end', {'callId': id});
+      if (mounted) setState(() { callId = null; caller = null; });
+    } catch (e) { snack('Ошибка звонка: ' + e.toString()); }
+  }
+  Future<void> logout() async {
+    await Api.clear();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => AuthPage(onDone: () {
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const Messenger()));
+    })), (_) => false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('ХРАМ', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
+      actions: [
+        IconButton(onPressed: findUid, icon: const Icon(Icons.person_search), tooltip: 'Найти по UID'),
+        IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Выйти'),
+      ],
+    ),
+    body: loading ? const Center(child: CircularProgressIndicator())
+      : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
+          mainAxisSize: MainAxisSize.min, children: [
+            Text(error!, textAlign: TextAlign.center), const SizedBox(height: 12),
+            FilledButton(onPressed: () => setState(() { loading = true; error = null; connect(); }), child: const Text('Повторить')),
+          ])))
+      : active == null ? chatList() : chatPage(),
+  );
+
+  Widget chatList() {
+    final all = <Map<String, dynamic>>[
+      ...contacts.map((c) => {'id': c['uid'], 'name': c['name'], 'isGroup': false}),
+      ...groups.map((g) => {'id': g['id'], 'name': g['name'], 'isGroup': true}),
+    ];
+    return Column(children: [
+      if (callId != null) ListTile(
+        leading: const Icon(Icons.call, color: Colors.amber),
+        title: Text((outgoing ? 'Вызов: ' : 'Звонок: ') + (caller ?? 'Контакт')),
+        trailing: IconButton(icon: const Icon(Icons.call_end, color: Colors.red),
+          onPressed: () { socket?.emit('livekit-call-end', {'callId': callId}); setState(() { callId = null; caller = null; }); }),
+      ),
+      Expanded(child: all.isEmpty
+        ? const Center(child: Text('Чатов пока нет. Найди друга по UID.'))
+        : ListView.separated(
+            itemCount: all.length, separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
+            itemBuilder: (ctx, i) {
+              final c = all[i]; final id = c['id'].toString();
+              return ListTile(
+                leading: CircleAvatar(child: Icon(c['isGroup'] == true ? Icons.groups : Icons.person)),
+                title: Text(c['name']?.toString() ?? 'Контакт'),
+                subtitle: Text(c['isGroup'] == true ? 'Группа' : id, maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: (unread[id] ?? 0) > 0 ? CircleAvatar(radius: 12, child: Text(unread[id].toString(), style: const TextStyle(fontSize: 11))) : null,
+                onTap: () => open(c),
+              );
+            },
+          )),
+    ]);
+  }
+  Widget chatPage() => Column(children: [
+    Material(color: const Color(0xFF151A22), child: Row(children: [
+      IconButton(onPressed: () => setState(() => active = null), icon: const Icon(Icons.arrow_back)),
+      Expanded(child: Text(active?['name']?.toString() ?? 'Чат', style: const TextStyle(fontWeight: FontWeight.bold))),
+      if (active?['isGroup'] != true) IconButton(onPressed: startCall, icon: const Icon(Icons.call, color: Colors.amber)),
+    ])),
+    Expanded(child: messages.isEmpty ? const Center(child: Text('Начни общение 👋')) : ListView.builder(
+      padding: const EdgeInsets.all(12), itemCount: messages.length,
+      itemBuilder: (ctx, i) {
+        final m = messages[i]; final mine = m['senderUid'] == profile['uid'];
+        return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: Container(
+          constraints: const BoxConstraints(maxWidth: 320), margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+          decoration: BoxDecoration(color: mine ? const Color(0xFF4A3516) : const Color(0xFF1B2635), borderRadius: BorderRadius.circular(14)),
+          child: Text(m['content']?.toString() ?? ''),
+        ));
+      },
+    )),
+    SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(10, 6, 10, 10), child: Row(children: [
+      Expanded(child: TextField(controller: input, minLines: 1, maxLines: 5, onSubmitted: (_) => send(),
+        decoration: const InputDecoration(hintText: 'Сообщение…', contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12)))),
+      const SizedBox(width: 8), IconButton.filled(onPressed: send, icon: const Icon(Icons.send)),
+    ]))),
+  ]);
+}
+
+class CallPage extends StatefulWidget {
+  const CallPage({super.key, required this.room, required this.title});
+  final Room room;
+  final String title;
+  @override
+  State<CallPage> createState() => _CallPageState();
+}
+class _CallPageState extends State<CallPage> {
+  bool mic = true, camera = true;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.title)),
+    body: Column(children: [
+      Expanded(child: Center(child: Text(widget.room.remoteParticipants.isEmpty ? 'Ожидаем участника…' : 'Соединение установлено', style: const TextStyle(fontSize: 19)))),
+      Padding(padding: const EdgeInsets.all(24), child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+        IconButton.filled(onPressed: () async { mic = !mic; await widget.room.localParticipant?.setMicrophoneEnabled(mic); setState(() {}); }, icon: Icon(mic ? Icons.mic : Icons.mic_off)),
+        IconButton.filled(onPressed: () async { camera = !camera; await widget.room.localParticipant?.setCameraEnabled(camera); setState(() {}); }, icon: Icon(camera ? Icons.videocam : Icons.videocam_off)),
+        IconButton.filled(style: IconButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(context), icon: const Icon(Icons.call_end)),
+      ])),
+    ]),
+  );
+}
