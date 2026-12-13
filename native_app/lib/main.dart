@@ -1509,7 +1509,7 @@ class CallPage extends StatefulWidget {
   State<CallPage> createState() => _CallPageState();
 }
 class _CallPageState extends State<CallPage> {
-  bool mic = true, camera = true;
+  bool mic = true, camera = true, screenSharing = false;
 
   @override
   void initState() {
@@ -1530,7 +1530,68 @@ class _CallPageState extends State<CallPage> {
       participant.removeListener(_roomChanged);
     }
     widget.room.localParticipant?.removeListener(_roomChanged);
+    if (Platform.isAndroid && FlutterBackground.isBackgroundExecutionEnabled) {
+      unawaited(FlutterBackground.disableBackgroundExecution());
+    }
     super.dispose();
+  }
+
+  Future<void> _toggleScreenShare() async {
+    final local = widget.room.localParticipant;
+    if (local == null) return;
+    try {
+      if (screenSharing) {
+        await local.setScreenShareEnabled(false);
+        if (Platform.isAndroid && FlutterBackground.isBackgroundExecutionEnabled) {
+          await FlutterBackground.disableBackgroundExecution();
+        }
+        if (mounted) setState(() => screenSharing = false);
+        return;
+      }
+
+      if (Platform.isAndroid) {
+        final permission = await Hardware.instance.requestCapturePermission();
+        if (!permission) return;
+        final initialized = await FlutterBackground.initialize(
+          androidConfig: const FlutterBackgroundAndroidConfig(
+            notificationTitle: 'ХРАМ — демонстрация экрана',
+            notificationText: 'Экран показывается участникам звонка',
+            notificationImportance: AndroidNotificationImportance.normal,
+          ),
+        );
+        if (!initialized) throw Exception('Не удалось подготовить фоновую службу демонстрации.');
+        final enabled = await FlutterBackground.enableBackgroundExecution();
+        if (!enabled) throw Exception('Android не разрешил запустить демонстрацию экрана.');
+        await local.setScreenShareEnabled(true);
+      } else if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+        final sourceId = await ScreenSelectDialog.show(
+          context,
+          titleText: 'Что показывать участникам?',
+          screenTabText: 'Весь экран',
+          windowTabText: 'Окно',
+          cancelText: 'Отмена',
+          shareText: 'Начать показ',
+        );
+        if (sourceId == null) return;
+        final track = await LocalVideoTrack.createScreenShareTrack(
+          ScreenShareCaptureOptions(sourceId: sourceId, maxFrameRate: 12.0),
+        );
+        await local.publishVideoTrack(track);
+      } else {
+        throw Exception('Демонстрация экрана на этой платформе пока не настроена.');
+      }
+
+      if (mounted) setState(() => screenSharing = true);
+    } catch (e) {
+      if (Platform.isAndroid && FlutterBackground.isBackgroundExecutionEnabled) {
+        await FlutterBackground.disableBackgroundExecution();
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось включить демонстрацию: ${e.toString().replaceFirst('Exception: ', '')}')),
+        );
+      }
+    }
   }
 
   Widget _participantTile(String name, VideoTrack? track) => ClipRRect(
@@ -1553,18 +1614,29 @@ class _CallPageState extends State<CallPage> {
     final tiles = <Widget>[];
     final local = widget.room.localParticipant;
     if (local != null) {
-      VideoTrack? track;
       for (final publication in local.videoTrackPublications) {
-        if (publication.track is VideoTrack) { track = publication.track as VideoTrack; break; }
+        final track = publication.track;
+        if (track is VideoTrack) {
+          final isScreen = publication.source == TrackSource.screenShareVideo;
+          tiles.add(_participantTile(isScreen ? 'Ваш экран' : 'Вы', track));
+        }
       }
-      tiles.add(_participantTile('Вы', track));
+      if (local.videoTrackPublications.isEmpty) {
+        tiles.add(_participantTile('Вы', null));
+      }
     }
     for (final participant in widget.room.remoteParticipants.values) {
-      VideoTrack? track;
+      final name = participant.name.isNotEmpty ? participant.name : 'Участник';
       for (final publication in participant.videoTrackPublications) {
-        if (publication.track is VideoTrack) { track = publication.track as VideoTrack; break; }
+        final track = publication.track;
+        if (track is VideoTrack) {
+          final isScreen = publication.source == TrackSource.screenShareVideo;
+          tiles.add(_participantTile(isScreen ? 'Экран · $name' : name, track));
+        }
       }
-      tiles.add(_participantTile(participant.name.isNotEmpty ? participant.name : 'Участник', track));
+      if (participant.videoTrackPublications.isEmpty) {
+        tiles.add(_participantTile(name, null));
+      }
     }
     return tiles;
   }
@@ -1586,11 +1658,21 @@ class _CallPageState extends State<CallPage> {
           children: tiles,
         );
       })),
-      Padding(padding: const EdgeInsets.all(24), child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-        IconButton.filled(onPressed: () async { mic = !mic; await widget.room.localParticipant?.setMicrophoneEnabled(mic); setState(() {}); }, icon: Icon(mic ? Icons.mic : Icons.mic_off)),
-        IconButton.filled(onPressed: () async { camera = !camera; await widget.room.localParticipant?.setCameraEnabled(camera); setState(() {}); }, icon: Icon(camera ? Icons.videocam : Icons.videocam_off)),
-        IconButton.filled(style: IconButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(context), icon: const Icon(Icons.call_end)),
-      ])),
+      Padding(padding: const EdgeInsets.fromLTRB(12, 16, 12, 24), child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 12,
+        runSpacing: 10,
+        children: [
+          IconButton.filled(onPressed: () async { mic = !mic; await widget.room.localParticipant?.setMicrophoneEnabled(mic); if (mounted) setState(() {}); }, icon: Icon(mic ? Icons.mic : Icons.mic_off), tooltip: mic ? 'Выключить микрофон' : 'Включить микрофон'),
+          IconButton.filled(onPressed: () async { camera = !camera; await widget.room.localParticipant?.setCameraEnabled(camera); if (mounted) setState(() {}); }, icon: Icon(camera ? Icons.videocam : Icons.videocam_off), tooltip: camera ? 'Выключить камеру' : 'Включить камеру'),
+          IconButton.filledTonal(
+            onPressed: _toggleScreenShare,
+            icon: Icon(screenSharing ? Icons.stop_screen_share : Icons.screen_share),
+            tooltip: screenSharing ? 'Остановить демонстрацию' : 'Показать экран',
+          ),
+          IconButton.filled(style: IconButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(context), icon: const Icon(Icons.call_end), tooltip: 'Завершить звонок'),
+        ],
+      )),
     ]),
   );
 }
