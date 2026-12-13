@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-import 'main.dart' show Api;
+import 'main.dart' show Api, apiBase;
+import 'package:http/http.dart' as http;
+import 'package:file_picker/file_picker.dart';
 
 class KhramFeatureHub extends StatefulWidget {
   const KhramFeatureHub({super.key, required this.targetUid, required this.isGroup, required this.chatName});
@@ -315,5 +317,134 @@ class _KhramPersonalRoomPageState extends State<KhramPersonalRoomPage> {
         const SizedBox(height: 12),
         FilledButton.icon(onPressed: saving ? null : save, icon: const Icon(Icons.save), label: Text(saving ? 'Сохраняем…' : 'Сохранить комнату')),
       ]),
+  );
+}
+
+
+class KhramMediaPicker extends StatefulWidget {
+  const KhramMediaPicker({super.key});
+  @override
+  State<KhramMediaPicker> createState() => _KhramMediaPickerState();
+}
+
+class _KhramMediaPickerState extends State<KhramMediaPicker> {
+  int tab = 0;
+  bool loading = false;
+  String? error;
+  String apiKey = '';
+  final query = TextEditingController();
+  final stickerName = TextEditingController();
+  List<Map<String, dynamic>> gifs = [], stickers = [];
+
+  @override
+  void initState() { super.initState(); loadGifs(''); loadStickers(); }
+
+  Future<String> getGiphyKey() async {
+    if (apiKey.isNotEmpty) return apiKey;
+    final result = await Api.get('/api/gif/config', auth: true);
+    if (result['enabled'] != true || result['apiKey'] == null) throw Exception(result['error'] ?? 'Каталог GIF не настроен.');
+    apiKey = result['apiKey'].toString();
+    return apiKey;
+  }
+
+  Future<void> loadGifs(String search) async {
+    setState(() { loading = true; error = null; });
+    try {
+      final key = await getGiphyKey();
+      final endpoint = search.trim().isEmpty ? '/v1/gifs/trending' : '/v1/gifs/search';
+      final uri = Uri.https('api.giphy.com', endpoint, {
+        'api_key': key, 'rating': 'g', 'lang': 'ru', 'limit': '24',
+        if (search.trim().isNotEmpty) 'q': search.trim().substring(0, search.trim().length > 50 ? 50 : search.trim().length),
+      });
+      final response = await http.get(uri, headers: {'Accept': 'application/json'}).timeout(const Duration(seconds: 20));
+      final payload = jsonDecode(response.body) as Map;
+      if (response.statusCode < 200 || response.statusCode >= 300) throw Exception('GIPHY временно недоступен.');
+      gifs = (payload['data'] as List? ?? const []).whereType<Map>().map((item) {
+        final images = item['images'] as Map? ?? {};
+        final preview = images['fixed_width_small'] as Map? ?? images['preview_gif'] as Map? ?? {};
+        final original = images['original'] as Map? ?? images['downsized'] as Map? ?? {};
+        return <String, dynamic>{
+          'id': item['id']?.toString() ?? '',
+          'preview': preview['url']?.toString() ?? '',
+          'url': original['url']?.toString() ?? '',
+        };
+      }).where((item) => item['preview'].toString().startsWith('https://media') && item['url'].toString().startsWith('https://media')).toList();
+      if (mounted) setState(() => loading = false);
+    } catch (e) { if (mounted) setState(() { error = e.toString().replaceFirst('Exception: ', ''); loading = false; }); }
+  }
+
+  Future<void> loadStickers() async {
+    try {
+      final result = await Api.get('/api/stickers', auth: true);
+      stickers = (result['stickers'] as List? ?? const []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      if (mounted) setState(() {});
+    } catch (e) { if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', '')); }
+  }
+
+  Future<void> addSticker() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(type: FileType.image, withData: true);
+      if (picked == null || picked.files.isEmpty) return;
+      final file = picked.files.single;
+      final bytes = file.bytes;
+      final ext = (file.extension ?? '').toLowerCase();
+      final mime = switch (ext) { 'png' => 'image/png', 'jpg' || 'jpeg' => 'image/jpeg', 'gif' => 'image/gif', 'webp' => 'image/webp', _ => '' };
+      if (bytes == null || bytes.isEmpty || mime.isEmpty || bytes.length > 512 * 1024) {
+        throw Exception('Нужен PNG, JPG, GIF или WebP размером до 512 КБ.');
+      }
+      await Api.uploadSticker(stickerName.text.trim().isEmpty ? 'Мой стикер' : stickerName.text.trim(), file.name, mime, bytes);
+      stickerName.clear();
+      await loadStickers();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Стикер добавлен')));
+    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', '')))); }
+  }
+
+  void chooseGif(Map<String, dynamic> item) {
+    Navigator.pop(context, {'type': 'gif', 'content': item['url'], 'fileName': 'GIF', 'fileType': 'image/gif', 'fileSize': 0});
+  }
+
+  void chooseSticker(Map<String, dynamic> item) {
+    final path = item['imageUrl']?.toString() ?? '';
+    Navigator.pop(context, {'type': 'file', 'content': apiBase + path, 'fileName': item['name']?.toString() ?? 'Стикер',
+      'fileType': item['mimeType']?.toString() ?? 'image/png', 'fileSize': 0, 'isSticker': true});
+  }
+
+  Future<void> deleteSticker(String id) async {
+    try { await Api.delete('/api/stickers/${Uri.encodeComponent(id)}', auth: true); await loadStickers(); }
+    catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', '')))); }
+  }
+
+  @override
+  void dispose() { query.dispose(); stickerName.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('GIF и стикеры')),
+    body: Column(children: [
+      Padding(padding: const EdgeInsets.all(8), child: SegmentedButton<int>(
+        segments: const [ButtonSegment(value: 0, label: Text('GIF')), ButtonSegment(value: 1, label: Text('Мои стикеры'))],
+        selected: {tab}, onSelectionChanged: (v) { setState(() => tab = v.first); if (tab == 0 && gifs.isEmpty) loadGifs(''); if (tab == 1) loadStickers(); },
+      )),
+      if (tab == 0) Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
+        Expanded(child: TextField(controller: query, decoration: const InputDecoration(hintText: 'Найти GIF…'), onSubmitted: loadGifs)),
+        IconButton(onPressed: () => loadGifs(query.text), icon: const Icon(Icons.search)),
+      ])),
+      if (tab == 1) Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
+        Expanded(child: TextField(controller: stickerName, maxLength: 40, decoration: const InputDecoration(hintText: 'Название нового стикера'))),
+        IconButton(onPressed: addSticker, icon: const Icon(Icons.add_photo_alternate)),
+      ])),
+      if (loading) const LinearProgressIndicator(),
+      if (error != null) Padding(padding: const EdgeInsets.all(10), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
+      Expanded(child: tab == 0
+        ? GridView.builder(padding: const EdgeInsets.all(10), gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 8, mainAxisSpacing: 8),
+            itemCount: gifs.length, itemBuilder: (_, i) => InkWell(onTap: () => chooseGif(gifs[i]), child: Image.network(gifs[i]['preview'].toString(), fit: BoxFit.cover)))
+        : GridView.builder(padding: const EdgeInsets.all(10), gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 8, mainAxisSpacing: 8),
+            itemCount: stickers.length, itemBuilder: (_, i) {
+              final sticker = stickers[i];
+              final url = apiBase + (sticker['imageUrl']?.toString() ?? '');
+              return GestureDetector(onTap: () => chooseSticker(sticker), onLongPress: () => deleteSticker(sticker['id'].toString()),
+                child: Image.network(url, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image)));
+            })),
+    ]),
   );
 }
