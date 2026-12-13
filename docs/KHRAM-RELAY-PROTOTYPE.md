@@ -64,4 +64,7 @@ Official references:
 - Existing direct-call and group-call signaling contracts inspected.
 - LiveKit Cloud project created by the owner.
 - Project endpoint recorded above; no API key or secret is stored in this repository.
-- No LiveKit SDK, token endpoint, frontend media path, deployment variables, or production settings have been changed yet.
+- Added the server-side LiveKit token SDK dependency and an isolated authenticated 1:1 call backend in `livekitCalls.js`.
+- Added protected call invitation, accept/end signaling, and short-lived participant-token endpoints. Tokens are issued only to the two users attached to a server-created call; clients cannot choose room names or identities.
+- Registered the module in `server.js` and added it to the syntax-check script.
+- The browser client/media path is not connected yet. No LiveKit environment variables have been set, no deployment has been triggered, and production remains unchanged.
