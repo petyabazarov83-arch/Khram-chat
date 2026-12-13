@@ -170,6 +170,10 @@ class _MessengerState extends State<Messenger> {
   bool loading = true;
   String? error, callId, caller;
   bool outgoing = false;
+  int selectedTab = 0;
+
+  bool get desktopPlatform => defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.macOS;
   @override
   void initState() { super.initState(); connect(); }
   @override
@@ -290,22 +294,126 @@ class _MessengerState extends State<Messenger> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('ХРАМ', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
-      actions: [
-        IconButton(onPressed: findUid, icon: const Icon(Icons.person_search), tooltip: 'Найти по UID'),
-        IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Выйти'),
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
+    final wide = desktopPlatform || constraints.maxWidth >= 900;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(selectedTab == 0 ? 'ХРАМ' : selectedTab == 1 ? 'Профиль' : 'Настройки',
+          style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
+        actions: [
+          if (selectedTab == 0) IconButton(onPressed: findUid, icon: const Icon(Icons.person_search), tooltip: 'Найти по UID'),
+          if (wide) IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Выйти'),
+        ],
+      ),
+      body: loading ? const Center(child: CircularProgressIndicator())
+        : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
+            mainAxisSize: MainAxisSize.min, children: [
+              Text(error!, textAlign: TextAlign.center), const SizedBox(height: 12),
+              FilledButton(onPressed: () => setState(() { loading = true; error = null; connect(); }), child: const Text('Повторить')),
+            ])))
+        : wide ? desktopBody() : mobileBody(),
+      bottomNavigationBar: wide || loading || error != null ? null : NavigationBar(
+        selectedIndex: selectedTab,
+        onDestinationSelected: (index) => setState(() { selectedTab = index; active = null; }),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat), label: 'Чаты'),
+          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Профиль'),
+          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Настройки'),
+        ],
+      ),
+    );
+  });
+
+  Widget desktopBody() => Row(children: [
+    NavigationRail(
+      selectedIndex: selectedTab,
+      onDestinationSelected: (index) => setState(() { selectedTab = index; active = null; }),
+      labelType: NavigationRailLabelType.all,
+      destinations: const [
+        NavigationRailDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat), label: Text('Чаты')),
+        NavigationRailDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: Text('Профиль')),
+        NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Настройки')),
       ],
     ),
-    body: loading ? const Center(child: CircularProgressIndicator())
-      : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
-          mainAxisSize: MainAxisSize.min, children: [
-            Text(error!, textAlign: TextAlign.center), const SizedBox(height: 12),
-            FilledButton(onPressed: () => setState(() { loading = true; error = null; connect(); }), child: const Text('Повторить')),
-          ])))
-      : active == null ? chatList() : chatPage(),
-  );
+    const VerticalDivider(width: 1),
+    Expanded(child: selectedTab == 1 ? profilePage() : selectedTab == 2 ? settingsPage() : Row(children: [
+      SizedBox(width: 320, child: chatList()),
+      const VerticalDivider(width: 1),
+      Expanded(child: active == null ? emptyChatPlaceholder() : chatPage()),
+    ])),
+  ]);
+
+  Widget mobileBody() {
+    if (selectedTab == 1) return profilePage();
+    if (selectedTab == 2) return settingsPage();
+    return active == null ? chatList() : chatPage();
+  }
+
+  Widget emptyChatPlaceholder() => Center(child: Column(
+    mainAxisSize: MainAxisSize.min, children: const [
+      Icon(Icons.forum_outlined, size: 64, color: Colors.white24),
+      SizedBox(height: 14),
+      Text('ХРАМ', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+      SizedBox(height: 6),
+      Text('Выбери чат слева или найди друга по UID', style: TextStyle(color: Colors.white54)),
+    ],
+  ));
+
+  Widget profilePage() => ListView(padding: const EdgeInsets.all(24), children: [
+    Center(child: Column(children: [
+      CircleAvatar(radius: 42, child: Text(
+        (profile['name'] ?? profile['username'] ?? 'Х').toString().characters.first.toUpperCase(),
+        style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold))),
+      const SizedBox(height: 12),
+      Text(profile['name']?.toString() ?? profile['username']?.toString() ?? 'Пользователь',
+        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 6),
+      const Text('Профиль ХРАМа', style: TextStyle(color: Colors.white54)),
+    ])),
+    const SizedBox(height: 24),
+    Card(child: ListTile(
+      leading: const Icon(Icons.fingerprint, color: Colors.amber),
+      title: const Text('Твой UID'),
+      subtitle: SelectableText(profile['uid']?.toString() ?? 'Не получен'),
+      trailing: IconButton(icon: const Icon(Icons.copy), tooltip: 'Копировать UID',
+        onPressed: () {
+          final uid = profile['uid']?.toString() ?? '';
+          if (uid.isNotEmpty) {
+            // UID is selectable on desktop and can be copied from the context menu.
+            snack('Выдели UID и скопируй его');
+          }
+        }),
+    )),
+    Card(child: ListTile(
+      leading: const Icon(Icons.phone_outlined),
+      title: const Text('Телефон'),
+      subtitle: Text(profile['phone']?.toString().isNotEmpty == true ? profile['phone'].toString() : 'Не указан'),
+    )),
+    const SizedBox(height: 12),
+    FilledButton.tonalIcon(onPressed: logout, icon: const Icon(Icons.logout), label: const Text('Выйти из аккаунта')),
+  ]);
+
+  Widget settingsPage() => ListView(padding: const EdgeInsets.all(24), children: [
+    const Text('Настройки приложения', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+    const SizedBox(height: 16),
+    Card(child: ListTile(
+      leading: const Icon(Icons.devices, color: Colors.amber),
+      title: const Text('Тип устройства'),
+      subtitle: Text(desktopPlatform ? 'Компьютер — интерфейс для большого экрана' : 'Телефон / планшет — мобильный интерфейс'),
+    )),
+    const Card(child: ListTile(
+      leading: Icon(Icons.cloud_done_outlined),
+      title: Text('Сервер ХРАМА'),
+      subtitle: Text('Подключение к существующему аккаунту и чатам'),
+    )),
+    const Card(child: ListTile(
+      leading: Icon(Icons.info_outline),
+      title: Text('ХРАМ — Native Beta'),
+      subtitle: Text('Ранняя Flutter-версия. Некоторые функции ещё переносятся.'),
+    )),
+    const SizedBox(height: 12),
+    OutlinedButton.icon(onPressed: logout, icon: const Icon(Icons.logout), label: const Text('Выйти из аккаунта')),
+  ]);
 
   Widget chatList() {
     final all = <Map<String, dynamic>>[
