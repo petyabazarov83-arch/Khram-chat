@@ -288,7 +288,16 @@ class _MessengerState extends State<Messenger> {
     s.on('chat message', (d) {
       if (!mounted || d is! Map) return;
       final m = Map<String, dynamic>.from(d);
-      if (active != null && (m['targetUid'] == active!['id'] || m['senderUid'] == active!['id'])) setState(() => messages.add(m));
+      final isIncoming = m['senderUid'] != profile['uid'];
+      if (isIncoming && m['id'] != null && m['senderUid'] != null) {
+        s.emit('message-delivered', {'msgId': m['id'], 'targetUid': m['senderUid']});
+        if (active != null && active!['isGroup'] != true && active!['id'] == m['senderUid']) {
+          s.emit('message-read', {'msgId': m['id'], 'targetUid': m['senderUid']});
+        }
+      }
+      if (active != null && (m['targetUid'] == active!['id'] || m['senderUid'] == active!['id'])) {
+        setState(() => messages.add(m));
+      }
     });
     s.on('livekit-incoming-call', (d) {
       if (d is Map && mounted) {
