@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
@@ -34,6 +36,16 @@ class Api {
     final r = await http.get(uri(path), headers: headers).timeout(const Duration(seconds: 20));
     final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
     if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
+    return data;
+  }
+  static Future<Map<String, dynamic>> uploadFile(String fileName, Uint8List bytes) async {
+    final request = http.MultipartRequest('POST', uri('/upload'));
+    if (token != null) request.headers['Authorization'] = 'Bearer ' + token!;
+    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: fileName));
+    final streamed = await request.send().timeout(const Duration(minutes: 3));
+    final response = await http.Response.fromStream(streamed);
+    final data = response.body.isEmpty ? <String, dynamic>{} : (jsonDecode(response.body) as Map).cast<String, dynamic>();
+    if (response.statusCode < 200 || response.statusCode >= 300) throw Exception(data['error'] ?? 'Не удалось загрузить файл.');
     return data;
   }
   static Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body, {bool auth = false}) async {
@@ -296,6 +308,30 @@ class _MessengerState extends State<Messenger> {
     setState(() { active = chat; messages = []; });
     socket?.emit('get-chat-history', {'targetUid': chat['id'], 'isGroup': chat['isGroup'] == true});
   }
+  Future<void> attachFile() async {
+    if (active == null) return;
+    try {
+      final picked = await FilePicker.platform.pickFiles(withData: true);
+      if (picked == null || picked.files.isEmpty) return;
+      final file = picked.files.single;
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) { snack('Не удалось прочитать файл.'); return; }
+      snack('Загружаем ${file.name}…');
+      final uploaded = await Api.uploadFile(file.name, bytes);
+      socket?.emit('chat message', {
+        'id': 'native-' + DateTime.now().microsecondsSinceEpoch.toString(),
+        'targetUid': active!['id'], 'isGroup': active!['isGroup'] == true,
+        'type': (uploaded['fileType']?.toString() ?? '').startsWith('image/') ? 'image' : 'file',
+        'content': uploaded['url']?.toString() ?? '',
+        'storageKey': uploaded['storageKey']?.toString() ?? '',
+        'fileName': uploaded['fileName']?.toString() ?? file.name,
+        'fileType': uploaded['fileType']?.toString() ?? 'application/octet-stream',
+        'fileSize': uploaded['fileSize'] ?? bytes.length,
+      });
+      snack('Файл отправлен');
+    } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+
   void send() {
     final text = input.text.trim();
     if (text.isEmpty || active == null) return;
@@ -757,7 +793,15 @@ class _MessengerState extends State<Messenger> {
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
             decoration: BoxDecoration(color: mine ? const Color(0xFF4A3516) : const Color(0xFF1B2635), borderRadius: BorderRadius.circular(14)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(m['content']?.toString() ?? ''),
+              if (m['type'] == 'image' && (m['content']?.toString().startsWith('http') ?? false))
+                ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['content'].toString(), width: 240, height: 190, fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const Text('Не удалось загрузить изображение'))),
+              if (m['type'] == 'file') Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.insert_drive_file_outlined, size: 20),
+                const SizedBox(width: 8),
+                Flexible(child: Text(m['fileName']?.toString() ?? 'Файл', maxLines: 2, overflow: TextOverflow.ellipsis)),
+              ]),
+              if (m['type'] != 'image' && m['type'] != 'file') Text(m['content']?.toString() ?? ''),
               if (m['edited'] == true) const Text('изменено', style: TextStyle(fontSize: 10, color: Colors.white54)),
               if (reactions.isNotEmpty) Wrap(spacing: 4, children: [
                 for (final reaction in reactions)
@@ -772,6 +816,7 @@ class _MessengerState extends State<Messenger> {
       },
     )),
     SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(10, 6, 10, 10), child: Row(children: [
+      IconButton(onPressed: attachFile, tooltip: 'Прикрепить файл', icon: const Icon(Icons.attach_file)),
       Expanded(child: TextField(controller: input, minLines: 1, maxLines: 5, onSubmitted: (_) => send(),
         decoration: const InputDecoration(hintText: 'Сообщение…', contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12)))),
       const SizedBox(width: 8), IconButton.filled(onPressed: send, icon: const Icon(Icons.send)),
