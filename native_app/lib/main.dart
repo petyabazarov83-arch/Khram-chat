@@ -234,6 +234,7 @@ class _MessengerState extends State<Messenger> {
   bool voiceRecording = false;
   Timer? voiceTimer;
   int voiceSeconds = 0;
+  String voiceStyle = 'wave';
 
   bool get desktopPlatform => defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.macOS;
@@ -247,8 +248,14 @@ class _MessengerState extends State<Messenger> {
     : <Map<String, dynamic>>[];
 
   void connect() async {
-    try { profile = (await Api.get('/api/auth/me', auth: true))['user'] as Map<String, dynamic>; }
-    catch (e) { if (mounted) setState(() { loading = false; error = e.toString(); }); return; }
+    try {
+      profile = (await Api.get('/api/auth/me', auth: true))['user'] as Map<String, dynamic>;
+      try {
+        final prefs = await Api.get('/api/preferences', auth: true);
+        final value = (prefs['preferences'] as Map?)?['voiceStyle']?.toString();
+        if (value == 'wave' || value == 'bars' || value == 'dots') voiceStyle = value!;
+      } catch (_) {}
+    } catch (e) { if (mounted) setState(() { loading = false; error = e.toString(); }); return; }
     final s = io.io(apiBase, <String, dynamic>{
       'transports': ['websocket'], 'autoConnect': false, 'auth': {'token': Api.token}, 'reconnection': true,
     });
@@ -1035,9 +1042,43 @@ class _MessengerState extends State<Messenger> {
     FilledButton.tonalIcon(onPressed: logout, icon: const Icon(Icons.logout), label: const Text('Выйти из аккаунта')),
   ]);
 
+  Future<void> saveVoiceStyle(String value) async {
+    setState(() => voiceStyle = value);
+    try {
+      await Api.put('/api/preferences', {'voiceStyle': value}, auth: true);
+      snack('Внешний вид голосовых сообщений сохранён');
+    } catch (e) {
+      snack('Не удалось сохранить настройку: ${e.toString().replaceFirst('Exception: ', '')}');
+    }
+  }
+
   Widget settingsPage() => ListView(padding: const EdgeInsets.all(24), children: [
     const Text('Настройки приложения', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
     const SizedBox(height: 16),
+    Card(child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Row(children: [
+          Icon(Icons.graphic_eq, color: Colors.amber),
+          SizedBox(width: 10),
+          Text('Голосовые отпечатки', style: TextStyle(fontWeight: FontWeight.w600)),
+        ]),
+        const SizedBox(height: 8),
+        const Text('Выбери оформление индикатора голосовых сообщений. На звук и качество записи это не влияет.',
+          style: TextStyle(color: Colors.white60, fontSize: 12)),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          value: voiceStyle,
+          decoration: const InputDecoration(labelText: 'Стиль волны'),
+          items: const [
+            DropdownMenuItem(value: 'wave', child: Text('Мягкая волна')),
+            DropdownMenuItem(value: 'bars', child: Text('Столбики')),
+            DropdownMenuItem(value: 'dots', child: Text('Точки')),
+          ],
+          onChanged: (value) { if (value != null) saveVoiceStyle(value); },
+        ),
+      ]),
+    )),
     Card(child: ListTile(
       leading: const Icon(Icons.devices, color: Colors.amber),
       title: const Text('Тип устройства'),
@@ -1258,7 +1299,7 @@ class _MessengerState extends State<Messenger> {
                 Flexible(child: Text(m['fileName']?.toString() ?? 'Файл', maxLines: 2, overflow: TextOverflow.ellipsis)),
               ]),
               if (m['type'] == 'audio' && (m['content']?.toString().startsWith('http') ?? false))
-                KhramVoicePlayer(url: m['content'].toString()),
+                KhramVoicePlayer(url: m['content'].toString(), style: voiceStyle),
               if (m['type'] == 'circle' && (m['content']?.toString().startsWith('http') ?? false))
                 KhramVideoNotePlayer(url: m['content'].toString()),
               if (m['type'] == 'call_event') Row(mainAxisSize: MainAxisSize.min, children: [
