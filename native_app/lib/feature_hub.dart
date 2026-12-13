@@ -12,6 +12,7 @@ class KhramFeatureHub extends StatefulWidget {
 
 class _KhramFeatureHubState extends State<KhramFeatureHub> {
   int tab = 0;
+  int? selectedAnswer;
   bool loading = true, busy = false;
   String? error;
   Map<String, dynamic> data = {};
@@ -106,6 +107,22 @@ class _KhramFeatureHubState extends State<KhramFeatureHub> {
     await mutate(() async { await Api.post('/api/games$chatPath', {}, auth: true); });
   }
 
+  Future<void> answerGame(String gameId) async {
+    final answer = selectedAnswer;
+    if (answer == null) return;
+    await mutate(() async {
+      final result = await Api.post('/api/games/${Uri.encodeComponent(widget.targetUid)}/${Uri.encodeComponent(gameId)}/answer$chatQuery', {'answerIndex': answer}, auth: true);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result['correct'] == true ? 'Верно! 🎉' : 'Ответ принят.')));
+      selectedAnswer = null;
+    });
+  }
+
+  Future<void> finishGame(String gameId) async {
+    await mutate(() async {
+      await Api.post('/api/games/${Uri.encodeComponent(widget.targetUid)}/${Uri.encodeComponent(gameId)}/finish$chatQuery', {}, auth: true);
+    });
+  }
+
   Future<void> saveAtmosphere(String value) async {
     await mutate(() async { await Api.put('/api/chat-preferences/${Uri.encodeComponent(widget.targetUid)}$chatQuery', {'atmosphere': value}, auth: true); });
   }
@@ -158,12 +175,23 @@ class _KhramFeatureHubState extends State<KhramFeatureHub> {
         const Text('В этом чате пока нет викторины.'), const SizedBox(height: 12), actionButton('Начать викторину', startGame),
       ]));
       final options = (game['options'] as List? ?? const []).map((e) => e.toString()).toList();
+      final gameId = game['id']?.toString() ?? '';
+      final alreadyAnswered = game['myAnswer'] != null;
       return ListView(padding: const EdgeInsets.all(18), children: [
         Text(game['question']?.toString() ?? 'Викторина', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
         const SizedBox(height: 12),
-        for (var i = 0; i < options.length; i++) ListTile(leading: const Icon(Icons.circle_outlined), title: Text(options[i])),
+        if (game['status'] == 'active' && !alreadyAnswered)
+          ...List.generate(options.length, (i) => RadioListTile<int>(
+            value: i, groupValue: selectedAnswer, title: Text(options[i]),
+            onChanged: busy ? null : (v) => setState(() => selectedAnswer = v),
+          )),
+        if (alreadyAnswered) const ListTile(leading: Icon(Icons.check_circle_outline), title: Text('Твой ответ уже принят')),
+        if (game['status'] == 'active' && !alreadyAnswered)
+          FilledButton(onPressed: busy || selectedAnswer == null ? null : () => answerGame(gameId), child: const Text('Ответить')),
         Text('Ответов: ${game['answerCount'] ?? 0} · Статус: ${game['status'] ?? ''}'),
-        if (game['status'] == 'finished') Text('Правильный ответ: ${game['correctIndex'] ?? '—'}'),
+        if (game['status'] == 'finished') Text('Индекс правильного ответа: ${game['correctIndex'] ?? '—'}'),
+        if (game['status'] == 'active' && game['canFinish'] == true)
+          OutlinedButton(onPressed: busy ? null : () => finishGame(gameId), child: const Text('Завершить викторину')),
       ]);
     }
     return ListView(padding: const EdgeInsets.all(16), children: [
