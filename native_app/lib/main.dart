@@ -925,7 +925,7 @@ class _MessengerState extends State<Messenger> {
               : panelError != null ? Center(child: Text(panelError!))
               : Column(children: [
                   Row(children: [
-                    Expanded(child: Text('Жалобы: \${reports.length}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                    Expanded(child: Text('Жалобы: ${reports.length}', style: const TextStyle(fontWeight: FontWeight.bold))),
                     IconButton(onPressed: () => reload(refresh), icon: const Icon(Icons.refresh), tooltip: 'Обновить'),
                   ]),
                   Expanded(child: reports.isEmpty
@@ -934,9 +934,9 @@ class _MessengerState extends State<Messenger> {
                         for (final report in reports)
                           Card(child: Padding(padding: const EdgeInsets.all(10), child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text('\${report['target_name'] ?? 'Пользователь'} · \${report['category'] ?? ''}',
+                              Text('${report['target_name'] ?? 'Пользователь'} · ${report['category'] ?? ''}',
                                 style: const TextStyle(fontWeight: FontWeight.bold)),
-                              Text('От: \${report['reporter_name'] ?? report['reporter_uid'] ?? 'пользователь'}',
+                              Text('От: ${report['reporter_name'] ?? report['reporter_uid'] ?? 'пользователь'}',
                                 style: const TextStyle(fontSize: 12, color: Colors.white60)),
                               if ((report['details'] ?? '').toString().isNotEmpty)
                                 Padding(padding: const EdgeInsets.only(top: 6), child: Text(report['details'].toString())),
@@ -945,7 +945,7 @@ class _MessengerState extends State<Messenger> {
                                 for (final status in const {'reviewing':'В работу','resolved':'Решена','dismissed':'Отклонить'}.entries)
                                   OutlinedButton(onPressed: () async {
                                     try {
-                                      await Api.patch('/api/owner/reports/\${report['id']}', {'status': status.key}, auth: true);
+                                      await Api.patch('/api/owner/reports/${report['id']}', {'status': status.key}, auth: true);
                                       await reload(refresh);
                                     } catch (e) { refresh(() => panelError = e.toString()); }
                                   }, child: Text(status.value)),
@@ -971,7 +971,7 @@ class _MessengerState extends State<Messenger> {
                           subtitle: Text(helper['user_uid'].toString()),
                           trailing: IconButton(icon: const Icon(Icons.person_remove), tooltip: 'Снять помощника', onPressed: () async {
                             try {
-                              await Api.delete('/api/owner/helpers/\${Uri.encodeComponent(helper['user_uid'].toString())}', auth: true);
+                              await Api.delete('/api/owner/helpers/${Uri.encodeComponent(helper['user_uid'].toString())}', auth: true);
                               await reload(refresh);
                             } catch (e) { refresh(() => panelError = e.toString()); }
                           })),
