@@ -62,7 +62,7 @@ jobs:
 
           // {marker}: keep Flutter plugin Android modules on API 36 too.
           subprojects {{
-              afterEvaluate {{
+              plugins.withId("com.android.library") {{
                   val androidExtension = extensions.findByName("android")
                   if (androidExtension != null) {{
                       val setter = androidExtension.javaClass.methods.firstOrNull {{
@@ -79,7 +79,7 @@ jobs:
 
           // {marker}: keep Flutter plugin Android modules on API 36 too.
           subprojects {{
-              afterEvaluate {{
+              plugins.withId('com.android.library') {{
                   def androidExtension = extensions.findByName('android')
                   if (androidExtension != null) {{
                       def setter = androidExtension.class.methods.find {{
