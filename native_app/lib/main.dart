@@ -272,7 +272,7 @@ class _MessengerState extends State<Messenger> {
     });
     s.on('unread-counts', (d) { if (mounted && d is Map) setState(() => unread = d.map((k,v) => MapEntry(k.toString(), (v as num).toInt()))); });
     s.on('chat-history', (d) {
-      if (mounted && d is Map && active != null && d['chatId'] == active!['id']) {
+      if (mounted && d is Map && active != null && (d['targetUid'] == active!['id'] || d['chatId'] == active!['id'])) {
         final history = maps(d['history']);
         setState(() => messages = history);
         if (active!['isGroup'] != true) {
@@ -988,7 +988,8 @@ class _MessengerState extends State<Messenger> {
 
   Widget chatList() {
     final all = <Map<String, dynamic>>[
-      ...contacts.map((c) => {'id': c['uid'], 'name': c['name'], 'isGroup': false}),
+      {'id': 'bot-assistant', 'name': 'ИИ Помощник 🤖', 'isGroup': false},
+      ...contacts.where((c) => c['uid'] != 'bot-assistant').map((c) => {'id': c['uid'], 'name': c['name'], 'isGroup': false}),
       ...groups.map((g) => {'id': g['id'], 'name': g['name'], 'isGroup': true}),
     ];
     return Column(children: [
