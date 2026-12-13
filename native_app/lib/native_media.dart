@@ -177,8 +177,9 @@ class _KhramVideoNotePageState extends State<KhramVideoNotePage> {
 }
 
 class KhramVoicePlayer extends StatefulWidget {
-  const KhramVoicePlayer({super.key, required this.url});
+  const KhramVoicePlayer({super.key, required this.url, this.style = 'wave'});
   final String url;
+  final String style;
   @override
   State<KhramVoicePlayer> createState() => _KhramVoicePlayerState();
 }
@@ -211,6 +212,28 @@ class _KhramVoicePlayerState extends State<KhramVoicePlayer> {
     }
   }
 
+  Widget _waveform() {
+    const heights = [7.0, 12.0, 18.0, 10.0, 22.0, 14.0, 8.0, 17.0, 23.0, 11.0, 18.0, 9.0, 15.0];
+    final progress = duration.inMilliseconds == 0 ? 0.0 :
+      (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
+    return SizedBox(height: 26, child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: List.generate(heights.length, (index) {
+        final active = index / heights.length <= progress;
+        if (widget.style == 'dots') {
+          return Container(width: 5, height: 5, decoration: BoxDecoration(
+            color: active ? Colors.amber : Colors.white30, shape: BoxShape.circle));
+        }
+        final height = widget.style == 'bars' ? (7.0 + (index % 4) * 4.0) : heights[index];
+        return Container(width: 4, height: height, decoration: BoxDecoration(
+          color: active ? Colors.amber : Colors.white30,
+          borderRadius: BorderRadius.circular(4),
+        ));
+      }),
+    ));
+  }
+
   @override
   void dispose() {
     player.dispose();
@@ -223,8 +246,7 @@ class _KhramVoicePlayerState extends State<KhramVoicePlayer> {
     child: Row(children: [
       IconButton(onPressed: _toggle, icon: Icon(state == PlayerState.playing ? Icons.pause_circle : Icons.play_circle), iconSize: 34),
       Expanded(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        LinearProgressIndicator(value: duration.inMilliseconds == 0 ? 0 : (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)),
-        const SizedBox(height: 4),
+        _waveform(),
         Align(alignment: Alignment.centerRight, child: Text(_time(position) + ' / ' + _time(duration), style: const TextStyle(fontSize: 11))),
       ])),
     ]),
