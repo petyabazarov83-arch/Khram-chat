@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:image/image.dart' as img;
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
@@ -698,10 +699,56 @@ class _MessengerState extends State<Messenger> {
     final name = TextEditingController(text: (profile['username'] ?? profile['name'] ?? '').toString());
     final phone = TextEditingController(text: (profile['phone'] ?? '').toString());
     var phoneSearchEnabled = profile['phoneSearchEnabled'] == true;
+    var avatar = profile['avatar']?.toString() ?? '';
+    var selectingAvatar = false;
+
+    Future<void> pickAvatar(StateSetter refresh) async {
+      try {
+        refresh(() => selectingAvatar = true);
+        final picked = await FilePicker.platform.pickFiles(type: FileType.image, withData: true);
+        if (picked == null || picked.files.isEmpty) return;
+        final bytes = picked.files.single.bytes;
+        if (bytes == null || bytes.isEmpty) { snack('Не удалось прочитать изображение.'); return; }
+        final decoded = img.decodeImage(bytes);
+        if (decoded == null) { snack('Этот формат изображения не поддерживается. Выбери JPG, PNG или WebP.'); return; }
+        var resized = img.copyResize(decoded, width: 512, height: 512, maintainAspect: true);
+        var quality = 82;
+        var encoded = img.encodeJpg(resized, quality: quality);
+        while (encoded.length > 180000 && quality > 42) {
+          quality -= 8;
+          encoded = img.encodeJpg(resized, quality: quality);
+        }
+        if (encoded.length > 180000) {
+          resized = img.copyResize(decoded, width: 384, height: 384, maintainAspect: true);
+          encoded = img.encodeJpg(resized, quality: 48);
+        }
+        if (encoded.length > 180000) {
+          snack('Изображение слишком большое даже после сжатия.');
+          return;
+        }
+        refresh(() => avatar = 'data:image/jpeg;base64,\${base64Encode(encoded)}');
+      } catch (e) {
+        snack('Не удалось обработать фото: \${e.toString().replaceFirst('Exception: ', '')}');
+      } finally {
+        refresh(() => selectingAvatar = false);
+      }
+    }
+
     final result = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(
       builder: (ctx, refresh) => AlertDialog(
         title: const Text('Изменить профиль'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          CircleAvatar(
+            radius: 38,
+            backgroundImage: avatar.startsWith('data:image/') ? MemoryImage(base64Decode(avatar.substring(avatar.indexOf(',') + 1))) : null,
+            child: avatar.isEmpty ? const Icon(Icons.person, size: 38) : null,
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: selectingAvatar ? null : () => pickAvatar(refresh),
+            icon: const Icon(Icons.photo_library_outlined),
+            label: Text(selectingAvatar ? 'Обработка…' : 'Выбрать фото'),
+          ),
           TextField(controller: name, maxLength: 40, decoration: const InputDecoration(labelText: 'Имя')),
           TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Телефон (+код страны)')),
           SwitchListTile(
@@ -711,7 +758,7 @@ class _MessengerState extends State<Messenger> {
             title: const Text('Разрешить поиск по номеру'),
             subtitle: const Text('Другие смогут найти тебя, если знают номер.'),
           ),
-        ]),
+        ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
           FilledButton(onPressed: () => Navigator.pop(ctx, {'save': true}), child: const Text('Сохранить')),
@@ -728,7 +775,7 @@ class _MessengerState extends State<Messenger> {
         final saved = await Api.patch('/api/auth/profile', {
           'username': name.text.trim(),
           'phone': phone.text.trim(),
-          'avatar': profile['avatar']?.toString() ?? '',
+          'avatar': avatar,
           'phoneSearchEnabled': phoneSearchEnabled,
         }, auth: true);
         if (mounted) setState(() => profile = Map<String, dynamic>.from(saved['user'] as Map));
