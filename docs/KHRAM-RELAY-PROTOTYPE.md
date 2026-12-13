@@ -67,4 +67,7 @@ Official references:
 - Added the server-side LiveKit token SDK dependency and an isolated authenticated 1:1 call backend in `livekitCalls.js`.
 - Added protected call invitation, accept/end signaling, and short-lived participant-token endpoints. Tokens are issued only to the two users attached to a server-created call; clients cannot choose room names or identities.
 - Registered the module in `server.js` and added it to the syntax-check script.
-- The browser client/media path is not connected yet. No LiveKit environment variables have been set, no deployment has been triggered, and production remains unchanged.
+- Connected the direct 1:1 call UI to LiveKit: server invitation, accept, short-lived token, room connection, local audio/video publishing, remote audio/video playback, hang-up, and the existing 80-second unanswered-call timeout.
+- The browser currently loads the pinned LiveKit client from jsDelivr with an esm.sh fallback. If both CDNs are unreachable on a target network, the SDK should later be bundled and served by Khram itself.
+- Group calls and screen sharing remain on the existing WebRTC path; screen sharing is explicitly disabled during a LiveKit 1:1 call until its LiveKit implementation is added.
+- No LiveKit environment variables have been set, no deployment has been triggered, and production remains unchanged. This branch still requires syntax/runtime tests and real device testing before any merge.
