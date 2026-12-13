@@ -1015,11 +1015,89 @@ class _MessengerState extends State<Messenger> {
           )),
     ]);
   }
+  Future<void> translateMessage(Map<String, dynamic> message) async {
+    final original = (message['content'] ?? '').toString().trim();
+    if (original.isEmpty) { snack('В сообщении нет текста для перевода.'); return; }
+    if (original.length > 500) { snack('Для перевода сообщение должно быть не длиннее 500 символов.'); return; }
+
+    const languages = <String, String>{
+      'ru': 'Русский', 'en': 'English', 'nl': 'Nederlands',
+      'de': 'Deutsch', 'fr': 'Français', 'es': 'Español',
+      'uk': 'Українська', 'tr': 'Türkçe', 'it': 'Italiano', 'pl': 'Polski',
+    };
+    String source = 'autodetect';
+    String target = 'en';
+    bool consent = false;
+    final options = await showDialog<Map<String, String>>(context: context, builder: (dialogContext) =>
+      StatefulBuilder(builder: (dialogContext, refresh) => AlertDialog(
+        title: const Text('Перевести сообщение'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Текст будет отправлен внешнему сервису MyMemory. Не отправляй туда пароли, личные данные или конфиденциальные сообщения.'),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: source,
+            decoration: const InputDecoration(labelText: 'Язык исходного текста'),
+            items: [const DropdownMenuItem(value: 'autodetect', child: Text('Определить автоматически')),
+              ...languages.entries.map((entry) => DropdownMenuItem(value: entry.key, child: Text(entry.value)))],
+            onChanged: (value) => refresh(() => source = value ?? 'autodetect'),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            value: target,
+            decoration: const InputDecoration(labelText: 'Перевести на'),
+            items: languages.entries.map((entry) => DropdownMenuItem(value: entry.key, child: Text(entry.value))).toList(),
+            onChanged: (value) => refresh(() => target = value ?? 'en'),
+          ),
+          const SizedBox(height: 8),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero, value: consent,
+            title: const Text('Я согласен отправить текст внешнему сервису', style: TextStyle(fontSize: 13)),
+            controlAffinity: ListTileControlAffinity.leading,
+            onChanged: (value) => refresh(() => consent = value == true),
+          ),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Отмена')),
+          FilledButton(onPressed: consent && (source == 'autodetect' || source != target)
+            ? () => Navigator.pop(dialogContext, {'source': source, 'target': target})
+            : null, child: const Text('Перевести')),
+        ],
+      )));
+    if (options == null) return;
+    if (options['source'] != 'autodetect' && options['source'] == options['target']) {
+      snack('Выбери другой язык перевода.'); return;
+    }
+    try {
+      snack('Переводим сообщение…');
+      final uri = Uri.https('api.mymemory.translated.net', '/get', {
+        'q': original, 'langpair': '${options['source']}|${options['target']}',
+      });
+      final response = await http.get(uri, headers: {'Accept': 'application/json'}).timeout(const Duration(seconds: 25));
+      if (response.statusCode < 200 || response.statusCode >= 300) throw Exception('Сервис перевода временно недоступен.');
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final responseData = data['responseData'];
+      final translated = responseData is Map ? responseData['translatedText']?.toString() : null;
+      if (translated == null || translated.isEmpty || data['responseStatus'].toString() != '200') {
+        throw Exception(data['responseDetails']?.toString() ?? 'Не удалось перевести это сообщение.');
+      }
+      if (!mounted) return;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Перевод'),
+        content: SelectableText(translated),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть'))],
+      ));
+    } catch (e) {
+      if (mounted) snack('Ошибка перевода: ${e.toString().replaceFirst('Exception: ', '')}');
+    }
+  }
+
   Future<void> messageActions(Map<String, dynamic> message) async {
     final mine = message['senderUid'] == profile['uid'];
     final choice = await showModalBottomSheet<String>(context: context, builder: (ctx) => SafeArea(child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if ((message['type'] == null || message['type'] == 'text') && (message['content']?.toString().trim().isNotEmpty ?? false))
+          ListTile(leading: const Icon(Icons.translate), title: const Text('Перевести сообщение'), onTap: () => Navigator.pop(ctx, 'translate')),
         for (final emoji in ['👍','❤️','😂','😮','😢','🔥'])
           ListTile(leading: Text(emoji, style: const TextStyle(fontSize: 24)), title: Text('Поставить реакцию $emoji'),
             onTap: () => Navigator.pop(ctx, 'react:$emoji')),
@@ -1031,7 +1109,9 @@ class _MessengerState extends State<Messenger> {
     if (choice == null || active == null) return;
     final targetUid = active!['id'].toString();
     final isGroup = active!['isGroup'] == true;
-    if (choice.startsWith('react:')) {
+    if (choice == 'translate') {
+      await translateMessage(message);
+    } else if (choice.startsWith('react:')) {
       socket?.emit('toggle-message-reaction', {'msgId': message['id'], 'targetUid': targetUid, 'isGroup': isGroup, 'emoji': choice.substring(6)});
     } else if (choice == 'edit') {
       final editor = TextEditingController(text: message['content']?.toString() ?? '');
