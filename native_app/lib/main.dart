@@ -426,7 +426,10 @@ class _MessengerState extends State<Messenger> {
     }
     try {
       voiceRecorder ??= audio_record.AudioRecorder();
-      if (!await voiceRecorder!.hasPermission()) {
+      // The record plugin does not expose a permission check on Windows.
+      // Attempt to start recording there and let Media Foundation / Windows
+      // privacy settings report an actual access error if the microphone is blocked.
+      if (!desktopPlatform && !await voiceRecorder!.hasPermission()) {
         snack('Разреши ХРАМу доступ к микрофону.');
         return;
       }
@@ -453,10 +456,6 @@ class _MessengerState extends State<Messenger> {
 
   Future<void> recordVideoNote() async {
     if (active == null) return;
-    if (desktopPlatform) {
-      snack('Запись видеокружков с камеры пока доступна на Android и iPhone.');
-      return;
-    }
     final targetUid = active!['id'].toString();
     final isGroup = active!['isGroup'] == true;
     try {
