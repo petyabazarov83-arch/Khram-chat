@@ -45,7 +45,7 @@ jobs:
 
           // {marker}: CameraX 1.5 references this AndroidX class during compilation.
           subprojects {{
-              afterEvaluate {{
+              plugins.withId("com.android.library") {{
                   if (name == "camera_android_camerax") {{
                       dependencies.add("implementation", "androidx.concurrent:concurrent-futures:1.2.0")
                   }}
