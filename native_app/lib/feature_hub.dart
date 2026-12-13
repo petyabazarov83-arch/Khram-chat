@@ -210,3 +210,110 @@ class _KhramFeatureHubState extends State<KhramFeatureHub> {
     ]);
   }
 }
+
+
+class KhramPersonalRoomPage extends StatefulWidget {
+  const KhramPersonalRoomPage({super.key});
+  @override
+  State<KhramPersonalRoomPage> createState() => _KhramPersonalRoomPageState();
+}
+
+class _KhramPersonalRoomPageState extends State<KhramPersonalRoomPage> {
+  final emoji = TextEditingController(text: '✨');
+  final headline = TextEditingController();
+  final about = TextEditingController();
+  final accent = TextEditingController(text: '#f59e0b');
+  final pinTitles = List.generate(4, (_) => TextEditingController());
+  final pinDetails = List.generate(4, (_) => TextEditingController());
+  final pinEmojis = List.generate(4, (_) => TextEditingController(text: '✦'));
+  String theme = 'midnight', visibility = 'private';
+  bool loading = true, saving = false;
+  String? error;
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  Future<void> load() async {
+    setState(() { loading = true; error = null; });
+    try {
+      final result = await Api.get('/api/room', auth: true);
+      final room = Map<String, dynamic>.from(result['room'] as Map? ?? {});
+      emoji.text = room['emoji']?.toString() ?? '✨';
+      headline.text = room['headline']?.toString() ?? '';
+      about.text = room['about']?.toString() ?? '';
+      accent.text = room['accent']?.toString() ?? '#f59e0b';
+      theme = room['theme']?.toString() ?? 'midnight';
+      visibility = room['visibility']?.toString() == 'public' ? 'public' : 'private';
+      final pins = (room['pins'] as List? ?? const []).whereType<Map>().toList();
+      for (var i = 0; i < 4; i++) {
+        final pin = i < pins.length ? pins[i] : <String, dynamic>{};
+        pinEmojis[i].text = pin['emoji']?.toString() ?? '✦';
+        pinTitles[i].text = pin['title']?.toString() ?? '';
+        pinDetails[i].text = pin['detail']?.toString() ?? '';
+      }
+      if (mounted) setState(() => loading = false);
+    } catch (e) { if (mounted) setState(() { error = e.toString().replaceFirst('Exception: ', ''); loading = false; }); }
+  }
+
+  Future<void> save() async {
+    setState(() => saving = true);
+    try {
+      final pins = <Map<String, String>>[];
+      for (var i = 0; i < 4; i++) {
+        if (pinTitles[i].text.trim().isNotEmpty || pinDetails[i].text.trim().isNotEmpty) {
+          pins.add({'emoji': pinEmojis[i].text.trim(), 'title': pinTitles[i].text.trim(), 'detail': pinDetails[i].text.trim()});
+        }
+      }
+      await Api.put('/api/room', {
+        'emoji': emoji.text.trim(), 'headline': headline.text.trim(), 'about': about.text.trim(),
+        'accent': accent.text.trim(), 'theme': theme, 'visibility': visibility, 'pins': pins,
+      }, auth: true);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Личная комната сохранена')));
+    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', '')))); }
+    finally { if (mounted) setState(() => saving = false); }
+  }
+
+  @override
+  void dispose() {
+    emoji.dispose(); headline.dispose(); about.dispose(); accent.dispose();
+    for (final c in [...pinTitles, ...pinDetails, ...pinEmojis]) { c.dispose(); }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Личная комната'), actions: [IconButton(onPressed: load, icon: const Icon(Icons.refresh))]),
+    body: loading ? const Center(child: CircularProgressIndicator())
+      : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(error!, textAlign: TextAlign.center)))
+      : ListView(padding: const EdgeInsets.all(18), children: [
+        const Text('Твоё пространство в ХРАМе', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        TextField(controller: emoji, maxLength: 4, decoration: const InputDecoration(labelText: 'Символ комнаты')),
+        TextField(controller: headline, maxLength: 48, decoration: const InputDecoration(labelText: 'Заголовок')),
+        TextField(controller: about, maxLength: 280, maxLines: 3, decoration: const InputDecoration(labelText: 'О себе')),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(value: theme, decoration: const InputDecoration(labelText: 'Оформление'),
+          items: const [
+            DropdownMenuItem(value: 'midnight', child: Text('Полночь')),
+            DropdownMenuItem(value: 'ocean', child: Text('Океан')),
+            DropdownMenuItem(value: 'aurora', child: Text('Северное сияние')),
+            DropdownMenuItem(value: 'sunset', child: Text('Закат')),
+          ], onChanged: saving ? null : (v) { if (v != null) setState(() => theme = v); }),
+        TextField(controller: accent, decoration: const InputDecoration(labelText: 'Акцентный цвет (#RRGGBB)')),
+        DropdownButtonFormField<String>(value: visibility, decoration: const InputDecoration(labelText: 'Кто видит комнату'),
+          items: const [
+            DropdownMenuItem(value: 'private', child: Text('Только я')),
+            DropdownMenuItem(value: 'public', child: Text('Публичная по ссылке')),
+          ], onChanged: saving ? null : (v) { if (v != null) setState(() => visibility = v); }),
+        const SizedBox(height: 18),
+        const Text('Карточки комнаты', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        for (var i = 0; i < 4; i++) Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(children: [
+          TextField(controller: pinEmojis[i], maxLength: 4, decoration: const InputDecoration(labelText: 'Символ')),
+          TextField(controller: pinTitles[i], maxLength: 36, decoration: const InputDecoration(labelText: 'Название карточки')),
+          TextField(controller: pinDetails[i], maxLength: 90, decoration: const InputDecoration(labelText: 'Описание')),
+        ]))),
+        const SizedBox(height: 12),
+        FilledButton.icon(onPressed: saving ? null : save, icon: const Icon(Icons.save), label: Text(saving ? 'Сохраняем…' : 'Сохранить комнату')),
+      ]),
+  );
+}
