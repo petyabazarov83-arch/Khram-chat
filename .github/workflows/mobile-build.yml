@@ -40,22 +40,36 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import xml.etree.ElementTree as ET
+
           manifest = Path("android/app/src/main/AndroidManifest.xml")
-          source = manifest.read_text(encoding="utf-8")
-          required = [
-              '<uses-permission android:name="android.permission.CAMERA" />',
-              '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
-              '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
-              '<uses-feature android:name="android.hardware.camera.any" android:required="false" />',
-              '<uses-feature android:name="android.hardware.microphone" android:required="false" />',
-          ]
-          for item in required:
-              if item not in source:
-                  end = source.find(">")
-                  if end < 0:
-                      raise SystemExit("AndroidManifest.xml has no manifest root")
-                  source = source[:end + 1] + "\n    " + item + source[end + 1:]
-          manifest.write_text(source, encoding="utf-8")
+          android_ns = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", android_ns)
+          tree = ET.parse(manifest)
+          root = tree.getroot()
+
+          def ensure(tag, attrs):
+              for element in root.findall(tag):
+                  if all(element.get(key) == value for key, value in attrs.items()):
+                      return
+              ET.SubElement(root, tag, attrs)
+
+          ensure("uses-permission", {f"{{{android_ns}}}name": "android.permission.CAMERA"})
+          ensure("uses-permission", {f"{{{android_ns}}}name": "android.permission.RECORD_AUDIO"})
+          ensure("uses-permission", {f"{{{android_ns}}}name": "android.permission.MODIFY_AUDIO_SETTINGS"})
+          ensure("uses-feature", {
+              f"{{{android_ns}}}name": "android.hardware.camera.any",
+              f"{{{android_ns}}}required": "false"
+          })
+          ensure("uses-feature", {
+              f"{{{android_ns}}}name": "android.hardware.microphone",
+              f"{{{android_ns}}}required": "false"
+          })
+
+          ET.indent(tree, space="    ")
+          tree.write(manifest, encoding="utf-8", xml_declaration=True)
+          ET.parse(manifest)
+          print("Android camera and microphone permissions added; manifest XML is valid.")
           PY
       - name: Sync Capacitor
         run: npx cap sync android
