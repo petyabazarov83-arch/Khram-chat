@@ -96,8 +96,8 @@ function registerLiveKitCalls({ app, io, auth, chatStore }) {
         };
         groupCalls.set(groupId, call);
       }
-      call.participants.add(req.authUser.uid);
       const token = await makeGroupToken(req.authUser.uid, call);
+      call.participants.add(req.authUser.uid);
       if (isNewCall) {
         io.to(groupId).emit('livekit-group-call-started', {
           groupId, callId: call.callId, fromUid: req.authUser.uid,
@@ -125,8 +125,8 @@ function registerLiveKitCalls({ app, io, auth, chatStore }) {
       }
       const call = groupCalls.get(groupId);
       if (!call || call.callId !== callId) return res.status(409).json({ error: 'Групповой звонок уже завершён.' });
-      call.participants.add(req.authUser.uid);
       const token = await makeGroupToken(req.authUser.uid, call);
+      call.participants.add(req.authUser.uid);
       res.set('Cache-Control', 'no-store');
       res.json({ callId, groupId, url: process.env.LIVEKIT_URL, token });
     } catch (error) {
