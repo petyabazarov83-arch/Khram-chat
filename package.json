@@ -19,7 +19,8 @@
     "lamejs": "^1.2.1",
     "@capacitor/core": "^7.4.3",
     "@capacitor/android": "^7.4.3",
-    "@capacitor/ios": "^7.4.3"
+    "@capacitor/ios": "^7.4.3",
+    "livekit-server-sdk": "^2.20.2"
   },
   "engines": {
     "node": ">=20"
