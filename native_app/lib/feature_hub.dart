@@ -151,7 +151,7 @@ class _KhramFeatureHubState extends State<KhramFeatureHub> {
         Expanded(child: loading ? const Center(child: CircularProgressIndicator())
           : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
               Text(error!, textAlign: TextAlign.center), const SizedBox(height: 12), OutlinedButton(onPressed: load, child: const Text('Повторить')),
-            ]))
+            ])))
           : _content(items)),
       ]),
     );
