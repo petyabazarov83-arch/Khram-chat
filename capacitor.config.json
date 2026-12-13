@@ -1,0 +1,12 @@
+{
+  "appId": "com.khram.messenger",
+  "appName": "ХРАМ",
+  "webDir": "public",
+  "server": {
+    "url": "https://khram-chat-production.up.railway.app",
+    "cleartext": false,
+    "allowNavigation": [
+      "khram-chat-production.up.railway.app"
+    ]
+  }
+}
