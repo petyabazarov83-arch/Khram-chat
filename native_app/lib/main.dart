@@ -213,6 +213,20 @@ class _MessengerState extends State<Messenger> {
     s.onConnectError((e) { if (mounted) setState(() { loading = false; error = 'Нет соединения: ' + e.toString(); }); });
     s.on('my-contacts', (d) { if (mounted) setState(() => contacts = maps(d)); });
     s.on('my-groups', (d) { if (mounted) setState(() => groups = maps(d)); });
+    s.on('group-created', (d) {
+      if (mounted && d is Map) setState(() {
+        final group = Map<String, dynamic>.from(d);
+        if (!groups.any((g) => g['id'] == group['id'])) groups.add(group);
+      });
+    });
+    s.on('group-updated', (d) {
+      if (mounted && d is Map) setState(() {
+        final group = Map<String, dynamic>.from(d);
+        final index = groups.indexWhere((g) => g['id'] == group['id']);
+        if (index >= 0) groups[index] = group;
+        if (active != null && active!['id'] == group['id']) active = {...active!, 'name': group['name']};
+      });
+    });
     s.on('unread-counts', (d) { if (mounted && d is Map) setState(() => unread = d.map((k,v) => MapEntry(k.toString(), (v as num).toInt()))); });
     s.on('chat-history', (d) {
       if (mounted && d is Map && active != null && d['chatId'] == active!['id']) {
@@ -304,6 +318,96 @@ class _MessengerState extends State<Messenger> {
     socket?.once('uid-search-error', (d) => snack(d['error'].toString()));
     socket?.emit('find-user-by-uid', {'uid': uid});
   }
+  Future<void> createGroup() async {
+    final name = TextEditingController();
+    final members = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Создать группу'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: name, maxLength: 80, decoration: const InputDecoration(labelText: 'Название группы')),
+        TextField(controller: members, maxLines: 3, decoration: const InputDecoration(labelText: 'UID участников через запятую')),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Создать'))],
+    ));
+    if (ok == true && name.text.trim().isNotEmpty) {
+      final ids = members.text.split(RegExp(r'[,;\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+      final completer = Completer<void>();
+      socket?.once('group-created', (_) { if (!completer.isCompleted) completer.complete(); });
+      socket?.once('chat-error', (d) { if (!completer.isCompleted) completer.completeError(Exception(d is Map ? d['error'] : 'Не удалось создать группу')); });
+      socket?.emit('create-group', {'name': name.text.trim(), 'members': ids});
+      try { await completer.future.timeout(const Duration(seconds: 12)); if (mounted) snack('Группа создана'); }
+      catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
+    }
+    name.dispose(); members.dispose();
+  }
+
+  Future<void> manageGroup() async {
+    if (active == null || active!['isGroup'] != true) return;
+    final groupId = active!['id'].toString();
+    final completer = Completer<Map<String, dynamic>>();
+    socket?.once('group-details', (d) {
+      if (!completer.isCompleted && d is Map) completer.complete(Map<String, dynamic>.from(d));
+    });
+    socket?.once('group-management-error', (d) {
+      if (!completer.isCompleted) completer.completeError(Exception(d is Map ? d['error'] : 'Ошибка группы'));
+    });
+    socket?.emit('get-group-details', {'groupId': groupId});
+    try {
+      final details = await completer.future.timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: Text(details['name']?.toString() ?? 'Участники группы'),
+        content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('Твоя роль: ${details['myRole'] ?? 'участник'}'),
+          const SizedBox(height: 8),
+          Flexible(child: ListView(shrinkWrap: true, children: [
+            for (final member in (details['members'] as List? ?? const []).whereType<Map>())
+              ListTile(
+                dense: true,
+                title: Text(member['name']?.toString() ?? 'Участник'),
+                subtitle: Text('${member['uid']} · ${member['role']}'),
+                trailing: details['myRole'] == 'owner' && member['role'] != 'owner'
+                  ? PopupMenuButton<String>(onSelected: (value) {
+                      socket?.emit(value == 'admin' ? 'group-set-admin' : 'group-set-admin', {
+                        'groupId': groupId, 'memberUid': member['uid'], 'isAdmin': value == 'admin'
+                      });
+                      Navigator.pop(ctx);
+                    }, itemBuilder: (_) => [
+                      PopupMenuItem(value: member['role'] == 'admin' ? 'member' : 'admin', child: Text(member['role'] == 'admin' ? 'Снять администратора' : 'Назначить администратором')),
+                    ])
+                  : null,
+              ),
+          ])),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть')),
+          if (details['myRole'] == 'owner' || details['myRole'] == 'admin')
+            FilledButton(onPressed: () {
+              Navigator.pop(ctx);
+              addGroupMembers(groupId);
+            }, child: const Text('Добавить по UID')),
+        ],
+      ));
+    } catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+
+  Future<void> addGroupMembers(String groupId) async {
+    final input = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Добавить участников'),
+      content: TextField(controller: input, maxLines: 3, decoration: const InputDecoration(labelText: 'UID через запятую')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Добавить'))],
+    ));
+    if (ok == true) {
+      final ids = input.text.split(RegExp(r'[,;\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+      socket?.emit('group-add-members', {'groupId': groupId, 'members': ids});
+      snack('Запрос на добавление участников отправлен');
+    }
+    input.dispose();
+  }
+
   Future<void> startCall() async {
     if (active == null || active!['isGroup'] == true) { snack('Пока доступны личные звонки; групповые добавим следующим этапом.'); return; }
     try {
@@ -355,6 +459,7 @@ class _MessengerState extends State<Messenger> {
           style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
         actions: [
           if (selectedTab == 0) IconButton(onPressed: findUid, icon: const Icon(Icons.person_search), tooltip: 'Найти по UID'),
+          if (selectedTab == 0) IconButton(onPressed: createGroup, icon: const Icon(Icons.group_add), tooltip: 'Создать группу'),
           if (wide) IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Выйти'),
         ],
       ),
@@ -570,6 +675,7 @@ class _MessengerState extends State<Messenger> {
     Material(color: const Color(0xFF151A22), child: Row(children: [
       IconButton(onPressed: () => setState(() => active = null), icon: const Icon(Icons.arrow_back)),
       Expanded(child: Text(active?['name']?.toString() ?? 'Чат', style: const TextStyle(fontWeight: FontWeight.bold))),
+      if (active?['isGroup'] == true) IconButton(onPressed: manageGroup, icon: const Icon(Icons.group), tooltip: 'Участники группы'),
       if (active?['isGroup'] != true) IconButton(onPressed: startCall, icon: const Icon(Icons.call, color: Colors.amber)),
       IconButton(
         tooltip: 'Функции чата',
