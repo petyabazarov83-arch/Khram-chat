@@ -62,13 +62,13 @@ jobs:
                   end = source.find(">")
                   if end < 0:
                       raise SystemExit("AndroidManifest.xml has no manifest root")
-                  source = source[:end + 1] + "\\n    " + item + source[end + 1:]
+                  source = source[:end + 1] + "\n    " + item + source[end + 1:]
           service = '<service android:name=".ScreenCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />'
           if service not in source:
               marker = "</application>"
               if marker not in source:
                   raise SystemExit("AndroidManifest.xml has no application closing tag")
-              source = source.replace(marker, "    " + service + "\\n    " + marker)
+              source = source.replace(marker, "    " + service + "\n    " + marker)
           manifest.write_text(source, encoding="utf-8")
           PY
       - name: Sync Capacitor
