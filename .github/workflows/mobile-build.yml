@@ -24,6 +24,18 @@ jobs:
         run: npm install
       - name: Generate Android project
         run: npx cap add android
+      - name: Use Google Maven Central mirror
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          mirror = "maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }\n        mavenCentral()"
+          for name in ("settings.gradle", "build.gradle", "app/build.gradle"):
+              path = Path("android") / name
+              if path.exists():
+                  source = path.read_text(encoding="utf-8")
+                  source = source.replace("mavenCentral()", mirror)
+                  path.write_text(source, encoding="utf-8")
+          PY
       - name: Declare WebRTC permissions
         run: |
           python3 - <<'PY'
@@ -55,7 +67,16 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          for attempt in 1 2 3; do
+            if ./gradlew assembleDebug --no-daemon --max-workers=2; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle build failed; retrying in 25 seconds (attempt $((attempt + 1))/3)"
+              sleep 25
+            fi
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: khram-android-debug
