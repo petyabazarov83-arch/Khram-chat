@@ -1,0 +1,12 @@
+{
+  "appId": "com.khram.messenger",
+  "appName": "ХРАМ",
+  "webDir": "public",
+  "server": {
+    "url": "https://khram-mess.onrender.com",
+    "cleartext": false,
+    "allowNavigation": [
+      "khram-mess.onrender.com"
+    ]
+  }
+}
