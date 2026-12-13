@@ -4459,6 +4459,121 @@
       })
       .catch(error => console.warn('Не удалось получить ICE-конфигурацию:', error));
 
+    // LiveKit используется для прямых звонков 1:1, когда сервер настроен.
+    // Существующий WebRTC остаётся резервом и продолжает обслуживать групповые звонки.
+    let liveKitEnabled = false;
+    let liveKitRoom = null;
+    let liveKitActiveCallId = null;
+    let incomingLiveKitCallId = null;
+    let earlyLiveKitAccepted = null;
+    let liveKitConnectPromise = null;
+    let liveKitModulePromise = null;
+    const liveKitAudioElements = new Set();
+
+    async function loadLiveKitClient() {
+      if (!liveKitModulePromise) {
+        liveKitModulePromise = import('https://cdn.jsdelivr.net/npm/livekit-client@2.15.6/+esm')
+          .catch(() => import('https://esm.sh/livekit-client@2.15.6'));
+      }
+      return liveKitModulePromise;
+    }
+
+    async function liveKitRequest(path, body) {
+      const response = await fetch(path, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '')
+        },
+        body: JSON.stringify(body || {})
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Не удалось выполнить запрос звонка.');
+      return result;
+    }
+
+    async function connectLiveKitCall(callId) {
+      if (liveKitRoom && liveKitActiveCallId === callId) return liveKitRoom;
+      if (liveKitConnectPromise) return liveKitConnectPromise;
+      liveKitConnectPromise = (async () => {
+        await initLocalStream();
+        const credentials = await liveKitRequest('/api/livekit/token', { callId });
+        const { Room, RoomEvent } = await loadLiveKitClient();
+        const room = new Room({ adaptiveStream: true, dynacast: true });
+        liveKitRoom = room;
+        liveKitActiveCallId = callId;
+
+        room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+          if (track.kind === 'video') {
+            const stream = remoteStreams[participant.identity] || new MediaStream();
+            remoteStreams[participant.identity] = stream;
+            if (!stream.getTracks().some(item => item.id === track.mediaStreamTrack.id)) {
+              stream.addTrack(track.mediaStreamTrack);
+            }
+            addRemoteVideo(participant.identity, stream);
+          } else if (track.kind === 'audio') {
+            const audio = track.attach();
+            audio.autoplay = true;
+            audio.playsInline = true;
+            audio.dataset.livekitParticipant = participant.identity;
+            document.body.appendChild(audio);
+            liveKitAudioElements.add(audio);
+            audio.play().catch(() => {
+              document.getElementById('call-username').textContent = 'Нажмите «Включить звук», чтобы услышать собеседника.';
+            });
+          }
+        });
+        room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+          track.detach().forEach(element => element.remove());
+          if (track.kind === 'video') {
+            const stream = remoteStreams[participant.identity];
+            if (stream) stream.removeTrack(track.mediaStreamTrack);
+            if (!stream || !stream.getVideoTracks().length) removeRemoteVideo(participant.identity);
+          }
+          if (track.kind === 'audio') {
+            for (const element of Array.from(liveKitAudioElements)) {
+              if (element.dataset.livekitParticipant === participant.identity) {
+                element.remove();
+                liveKitAudioElements.delete(element);
+              }
+            }
+          }
+        });
+        room.on(RoomEvent.ParticipantDisconnected, participant => removeRemoteVideo(participant.identity));
+        room.on(RoomEvent.Disconnected, () => {
+          if (liveKitRoom === room) liveKitRoom = null;
+        });
+
+        await room.connect(credentials.url, credentials.token);
+        if (shareScreenBtn) {
+          shareScreenBtn.disabled = true;
+          shareScreenBtn.title = 'Демонстрация экрана через LiveKit будет добавлена отдельно.';
+        }
+        for (const track of localStream.getTracks()) {
+          await room.localParticipant.publishTrack(track);
+        }
+        stopCallWaitTimer();
+        document.getElementById('call-username').textContent = activeCallDisplayName + ' · На связи';
+        return room;
+      })().catch(error => {
+        liveKitConnectPromise = null;
+        console.error('Ошибка подключения LiveKit:', error);
+        document.getElementById('call-username').textContent = 'Не удалось подключиться к серверу звонков: ' + (error.message || error);
+        throw error;
+      }).finally(() => {
+        liveKitConnectPromise = null;
+      });
+      return liveKitConnectPromise;
+    }
+
+    fetch('/api/livekit/config', {
+      headers: { Authorization: 'Bearer ' + (localStorage.getItem('khram_token') || '') },
+      cache: 'no-store'
+    }).then(response => response.ok ? response.json() : null).then(config => {
+      liveKitEnabled = Boolean(config && config.enabled && config.url);
+      if (liveKitEnabled) console.info('LiveKit-звонки доступны; групповые звонки пока используют прежний WebRTC.');
+    }).catch(error => console.warn('Не удалось проверить LiveKit:', error));
+
     const callModal = document.getElementById('call-modal');
     const localVideo = document.getElementById('local-video');
     const videoGrid = document.getElementById('video-grid');
@@ -4834,6 +4949,22 @@
         callModal.classList.add('active');
         acceptCallBtn.style.display = 'none';
         const targetUid = currentChatUid;
+        if (liveKitEnabled) {
+          activeDirectCallId = null;
+          activeDirectCallTarget = targetUid;
+          activeCallDisplayName = contacts.find(contact => contact.uid === targetUid)?.name || 'Собеседник';
+          startCallWaitTimer(activeCallDisplayName);
+          const invitation = await liveKitRequest('/api/livekit/calls', { targetUid });
+          activeDirectCallId = invitation.callId;
+          liveKitActiveCallId = invitation.callId;
+          if (earlyLiveKitAccepted?.callId === invitation.callId) {
+            const accepted = earlyLiveKitAccepted;
+            earlyLiveKitAccepted = null;
+            activeDirectCallTarget = accepted.fromUid || targetUid;
+            await connectLiveKitCall(invitation.callId);
+          }
+          return;
+        }
         activeDirectCallId = 'call-' + (window.crypto?.randomUUID?.() || (Date.now() + '-' + Math.random().toString(36).slice(2)));
         activeDirectCallTarget = targetUid;
         startCallWaitTimer(contacts.find(contact => contact.uid === targetUid)?.name || 'Собеседник');
@@ -4855,6 +4986,52 @@
         alert('Не удалось начать звонок: ' + (error.message || error));
         endCall(false);
       }
+    });
+
+    socket.on('livekit-incoming-call', data => {
+      if (!data?.callId || !data?.fromUid || activeDirectCallId || activeGroupCallId) return;
+      incomingLiveKitCallId = data.callId;
+      liveKitActiveCallId = data.callId;
+      activeDirectCallId = data.callId;
+      activeDirectCallTarget = data.fromUid;
+      activeCallDisplayName = data.fromName || 'Собеседник';
+      startCallWaitTimer(activeCallDisplayName);
+      document.getElementById('call-username').textContent = activeCallDisplayName + ' · Входящий звонок';
+      acceptCallBtn.style.display = 'flex';
+      callModal.classList.add('active');
+      if (customRingtone) {
+        ringtoneAudio.loop = true;
+        ringtoneAudio.play().catch(() => {});
+      }
+    });
+
+    socket.on('livekit-call-accepted', async data => {
+      if (!data?.callId) return;
+      if (!activeDirectCallId) {
+        earlyLiveKitAccepted = data;
+        return;
+      }
+      if (data.callId !== activeDirectCallId) return;
+      incomingLiveKitCallId = null;
+      activeDirectCallTarget = data.fromUid || activeDirectCallTarget;
+      try {
+        await connectLiveKitCall(data.callId);
+      } catch (error) {
+        alert('Не удалось подключить звонок через сервер. Старый способ звонка останется доступен, но этот вызов завершён.');
+        endCall(true);
+      }
+    });
+
+    socket.on('livekit-call-ended', data => {
+      if (data?.callId && data.callId !== activeDirectCallId) return;
+      endCall(false);
+    });
+
+    socket.on('livekit-call-timeout', data => {
+      if (data?.callId && data.callId !== activeDirectCallId) return;
+      stopCallWaitTimer();
+      document.getElementById('call-username').textContent = 'Нет ответа · звонок завершён';
+      endCall(false);
     });
 
     socket.on('incoming-call', async data => {
@@ -4882,6 +5059,11 @@
         if (incomingGroupCallId) {
           const groupId = incomingGroupCallId;
           await joinGroupCall(groupId);
+          return;
+        }
+        if (incomingLiveKitCallId) {
+          socket.emit('livekit-call-accept', { callId: incomingLiveKitCallId });
+          document.getElementById('call-username').textContent = 'Подключаемся к звонку…';
           return;
         }
         if (!incomingOfferData) return;
@@ -4993,6 +5175,8 @@
         if (notifyPeer) socket.emit('group-call-leave', { groupId: activeGroupCallId });
         activeGroupCallId = null;
         updateJoinGroupCallButton();
+      } else if (liveKitActiveCallId) {
+        if (notifyPeer) socket.emit('livekit-call-end', { callId: liveKitActiveCallId });
       } else if (notifyPeer && activeDirectCallTarget) {
         socket.emit('end-call', {
           callId: activeDirectCallId,
@@ -5003,6 +5187,20 @@
       activeDirectCallId = null;
       activeDirectCallTarget = null;
       incomingOfferData = null;
+      incomingLiveKitCallId = null;
+      earlyLiveKitAccepted = null;
+      liveKitActiveCallId = null;
+      if (liveKitRoom) {
+        const room = liveKitRoom;
+        liveKitRoom = null;
+        room.disconnect();
+      }
+      liveKitAudioElements.forEach(element => element.remove());
+      liveKitAudioElements.clear();
+      if (shareScreenBtn) {
+        shareScreenBtn.disabled = false;
+        shareScreenBtn.title = '';
+      }
       incomingGroupCallId = null;
       Object.values(peerConnections).forEach(pc => pc.close());
       Object.keys(peerConnections).forEach(uid => {

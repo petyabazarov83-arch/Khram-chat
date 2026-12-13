@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check auth.js && node --check chatStore.js && node --check storage.js && node --check roomData.js && node --check chatAtmosphere.js && node --check voicePreferences.js && node --check timeCapsule.js && node --check boardItem.js && node --check chronicleEntry.js && node --check miniGame.js && node --check public/features.js && node --check public/sw.js",
+    "check": "node --check server.js && node --check livekitCalls.js && node --check auth.js && node --check chatStore.js && node --check storage.js && node --check roomData.js && node --check chatAtmosphere.js && node --check voicePreferences.js && node --check timeCapsule.js && node --check boardItem.js && node --check chronicleEntry.js && node --check miniGame.js && node --check public/features.js && node --check public/sw.js",
     "test": "node --test",
     "mobile:android": "npx cap sync android",
     "mobile:ios": "npx cap sync ios"
@@ -19,7 +19,8 @@
     "lamejs": "^1.2.1",
     "@capacitor/core": "^7.4.3",
     "@capacitor/android": "^7.4.3",
-    "@capacitor/ios": "^7.4.3"
+    "@capacitor/ios": "^7.4.3",
+    "livekit-server-sdk": "^2.20.2"
   },
   "engines": {
     "node": ">=20"
