@@ -52,6 +52,14 @@ class Api {
     if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
     return data;
   }
+  static Future<Map<String, dynamic>> delete(String path, {bool auth = false}) async {
+    final headers = <String, String>{};
+    if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
+    final r = await http.delete(uri(path), headers: headers).timeout(const Duration(seconds: 25));
+    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
+    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
+    return data;
+  }
   static Future<void> save(String value) async { token = value; await storage.write(key: 'khram_session', value: value); }
   static Future<void> clear() async { token = null; await storage.delete(key: 'khram_session'); }
 }
@@ -517,6 +525,43 @@ class _MessengerState extends State<Messenger> {
     ],
   ));
 
+  Future<void> blockActiveContact() async {
+    if (active == null || active!['isGroup'] == true) return;
+    try {
+      await Api.post('/api/moderation/block', {'targetUid': active!['id']}, auth: true);
+      if (mounted) snack('Пользователь добавлен в блокировку');
+    } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+
+  Future<void> manageBlocks() async {
+    try {
+      final result = await Api.get('/api/moderation/blocks', auth: true);
+      final blocked = (result['blockedUids'] as List? ?? const []).map((e) => e.toString()).toList();
+      if (!mounted) return;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Заблокированные пользователи'),
+        content: SizedBox(width: 420, height: 320, child: blocked.isEmpty
+          ? const Center(child: Text('Список пуст'))
+          : ListView(children: [
+              for (final uid in blocked)
+                ListTile(title: Text(uid, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: IconButton(icon: const Icon(Icons.lock_open), tooltip: 'Разблокировать',
+                    onPressed: () async {
+                      try {
+                        await Api.delete('/api/moderation/block/${Uri.encodeComponent(uid)}', auth: true);
+                        blocked.remove(uid);
+                        if (mounted) setState(() {});
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        manageBlocks();
+                      } catch (e) { if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString()))); }
+                    }),
+                ),
+            ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть'))],
+      ));
+    } catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+
   Future<void> editProfile() async {
     final name = TextEditingController(text: (profile['username'] ?? profile['name'] ?? '').toString());
     final phone = TextEditingController(text: (profile['phone'] ?? '').toString());
@@ -600,6 +645,13 @@ class _MessengerState extends State<Messenger> {
       title: Text('ХРАМ — Native Beta'),
       subtitle: Text('Ранняя Flutter-версия. Некоторые функции ещё переносятся.'),
     )),
+    Card(child: ListTile(
+      leading: const Icon(Icons.block),
+      title: const Text('Заблокированные пользователи'),
+      subtitle: const Text('Просмотр и разблокировка'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: manageBlocks,
+    )),
     const SizedBox(height: 12),
     OutlinedButton.icon(onPressed: logout, icon: const Icon(Icons.logout), label: const Text('Выйти из аккаунта')),
   ]);
@@ -643,6 +695,7 @@ class _MessengerState extends State<Messenger> {
             onTap: () => Navigator.pop(ctx, 'react:$emoji')),
         if (mine) ListTile(leading: const Icon(Icons.edit), title: const Text('Изменить сообщение'), onTap: () => Navigator.pop(ctx, 'edit')),
         if (mine) ListTile(leading: const Icon(Icons.delete_outline, color: Colors.redAccent), title: const Text('Удалить сообщение'), onTap: () => Navigator.pop(ctx, 'delete')),
+        if (!mine && active?['isGroup'] != true) ListTile(leading: const Icon(Icons.block), title: const Text('Заблокировать пользователя'), onTap: () => Navigator.pop(ctx, 'block')),
       ],
     )));
     if (choice == null || active == null) return;
@@ -668,6 +721,8 @@ class _MessengerState extends State<Messenger> {
     } else if (choice == 'delete') {
       socket?.emit('delete-message', {'msgId': message['id'], 'targetUid': targetUid, 'isGroup': isGroup});
       setState(() => messages.removeWhere((m) => m['id'] == message['id']));
+    } else if (choice == 'block') {
+      await blockActiveContact();
     }
   }
 
