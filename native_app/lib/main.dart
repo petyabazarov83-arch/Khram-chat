@@ -379,23 +379,659 @@ class _MessengerState extends State<Messenger> {
   }
   Future<void> findUid() async {
     final c = TextEditingController();
-    final uid = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('Найти по UID'),
-      content: TextField(controller: c, decoration: const InputDecoration(hintText: 'user-...')),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Найти')),
-      ],
+    var mode = 0;
+    final query = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, refresh) => AlertDialog(
+        title: const Text('Найти контакт'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text('UID'), icon: Icon(Icons.fingerprint)),
+              ButtonSegment(value: 1, label: Text('Телефон'), icon: Icon(Icons.phone)),
+            ],
+            selected: {mode},
+            onSelectionChanged: (value) => refresh(() => mode = value.first),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: c,
+            keyboardType: mode == 1 ? TextInputType.phone : TextInputType.text,
+            decoration: InputDecoration(
+              hintText: mode == 1 ? '+79990000000' : 'user-...',
+              labelText: mode == 1 ? 'Номер в международном формате' : 'UID пользователя',
+            ),
+          ),
+          if (mode == 1) const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Найти по номеру можно только пользователей, которые разрешили такой поиск.',
+              style: TextStyle(fontSize: 12, color: Colors.white60)),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, {'mode': mode, 'value': c.text.trim()}), child: const Text('Найти')),
+        ],
+      ),
     ));
     c.dispose();
-    if (uid == null || uid.isEmpty) return;
-    socket?.once('uid-search-result', (d) {
-      if (!mounted || d is! Map || d['user'] == null) { snack('Пользователь не найден'); return; }
-      final u = Map<String, dynamic>.from(d['user'] as Map);
-      open({'id': u['uid'], 'name': u['name'], 'isGroup': false});
+    if (query == null) return;
+    final value = (query['value'] ?? '').toString().trim();
+    if (value.isEmpty) return;
+    if (query['mode'] == 0) {
+      socket?.once('uid-search-result', (d) {
+        if (!mounted || d is! Map || d['user'] == null) { snack('Пользователь не найден'); return; }
+        final u = Map<String, dynamic>.from(d['user'] as Map);
+        open({'id': u['uid'], 'name': u['name'], 'isGroup': false});
+      });
+      socket?.once('uid-search-error', (d) => snack(d is Map ? d['error'].toString() : 'Ошибка поиска'));
+      socket?.emit('find-user-by-uid', {'uid': value});
+      return;
+    }
+    final normalized = value.replaceAll(RegExp(r'[\\s()-]'), '');
+    if (!RegExp(r'^\\+[1-9]\\d{7,14}
+  Future<void> createGroup() async {
+    final name = TextEditingController();
+    final members = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Создать группу'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: name, maxLength: 80, decoration: const InputDecoration(labelText: 'Название группы')),
+        TextField(controller: members, maxLines: 3, decoration: const InputDecoration(labelText: 'UID участников через запятую')),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Создать'))],
+    ));
+    if (ok == true && name.text.trim().isNotEmpty) {
+      final ids = members.text.split(RegExp(r'[,;\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+      final completer = Completer<void>();
+      socket?.once('group-created', (_) { if (!completer.isCompleted) completer.complete(); });
+      socket?.once('chat-error', (d) { if (!completer.isCompleted) completer.completeError(Exception(d is Map ? d['error'] : 'Не удалось создать группу')); });
+      socket?.emit('create-group', {'name': name.text.trim(), 'members': ids});
+      try { await completer.future.timeout(const Duration(seconds: 12)); if (mounted) snack('Группа создана'); }
+      catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
+    }
+    name.dispose(); members.dispose();
+  }
+
+  Future<void> manageGroup() async {
+    if (active == null || active!['isGroup'] != true) return;
+    final groupId = active!['id'].toString();
+    final completer = Completer<Map<String, dynamic>>();
+    socket?.once('group-details', (d) {
+      if (!completer.isCompleted && d is Map) completer.complete(Map<String, dynamic>.from(d));
     });
-    socket?.once('uid-search-error', (d) => snack(d['error'].toString()));
-    socket?.emit('find-user-by-uid', {'uid': uid});
+    socket?.once('group-management-error', (d) {
+      if (!completer.isCompleted) completer.completeError(Exception(d is Map ? d['error'] : 'Ошибка группы'));
+    });
+    socket?.emit('get-group-details', {'groupId': groupId});
+    try {
+      final details = await completer.future.timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: Text(details['name']?.toString() ?? 'Участники группы'),
+        content: SizedBox(width: 420, height: 380, child: Column(children: [
+          Text('Твоя роль: ${details['myRole'] ?? 'участник'}'),
+          const SizedBox(height: 8),
+          Expanded(child: ListView(children: [
+            for (final member in (details['members'] as List? ?? const []).whereType<Map>())
+              ListTile(
+                dense: true,
+                title: Text(member['name']?.toString() ?? 'Участник'),
+                subtitle: Text('${member['uid']} · ${member['role']}'),
+                trailing: details['myRole'] == 'owner' && member['role'] != 'owner'
+                  ? PopupMenuButton<String>(onSelected: (value) {
+                      socket?.emit(value == 'admin' ? 'group-set-admin' : 'group-set-admin', {
+                        'groupId': groupId, 'memberUid': member['uid'], 'isAdmin': value == 'admin'
+                      });
+                      Navigator.pop(ctx);
+                    }, itemBuilder: (_) => [
+                      PopupMenuItem(value: member['role'] == 'admin' ? 'member' : 'admin', child: Text(member['role'] == 'admin' ? 'Снять администратора' : 'Назначить администратором')),
+                    ])
+                  : null,
+              ),
+          ])),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть')),
+          if (details['myRole'] == 'owner' || details['myRole'] == 'admin')
+            FilledButton(onPressed: () {
+              Navigator.pop(ctx);
+              addGroupMembers(groupId);
+            }, child: const Text('Добавить по UID')),
+        ],
+      ));
+    } catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+
+  Future<void> addGroupMembers(String groupId) async {
+    final input = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Добавить участников'),
+      content: TextField(controller: input, maxLines: 3, decoration: const InputDecoration(labelText: 'UID через запятую')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Добавить'))],
+    ));
+    if (ok == true) {
+      final ids = input.text.split(RegExp(r'[,;\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+      socket?.emit('group-add-members', {'groupId': groupId, 'members': ids});
+      snack('Запрос на добавление участников отправлен');
+    }
+    input.dispose();
+  }
+
+  Future<void> startCall() async {
+    if (active == null || active!['isGroup'] == true) { snack('Пока доступны личные звонки; групповые добавим следующим этапом.'); return; }
+    try {
+      final result = await Api.post('/api/livekit/calls', {'targetUid': active!['id']}, auth: true);
+      callId = result['callId'].toString(); caller = active!['name']?.toString() ?? 'Контакт'; outgoing = true;
+      if (mounted) setState(() {});
+      snack('Вызываем ' + caller!);
+    } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+  Future<void> showIncoming(String id) async {
+    final accepted = await showDialog<bool>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(
+      title: const Text('Входящий звонок'), content: Text('Звонит: ' + (caller ?? 'Контакт')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отклонить')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Ответить')),
+      ],
+    ));
+    if (accepted == true) socket?.emit('livekit-call-accept', {'callId': id});
+    else { socket?.emit('livekit-call-decline', {'callId': id}); if (mounted) setState(() { callId = null; caller = null; }); }
+  }
+  Future<void> joinCall(String id) async {
+    try {
+      final data = await Api.post('/api/livekit/token', {'callId': id}, auth: true);
+      final room = Room();
+      await room.connect(data['url'].toString(), data['token'].toString());
+      await room.localParticipant?.setMicrophoneEnabled(true);
+      await room.localParticipant?.setCameraEnabled(true);
+      if (!mounted) { await room.disconnect(); return; }
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(room: room, title: caller ?? 'Звонок')));
+      await room.disconnect();
+      socket?.emit('livekit-call-end', {'callId': id});
+      if (mounted) setState(() { callId = null; caller = null; });
+    } catch (e) { snack('Ошибка звонка: ' + e.toString()); }
+  }
+  Future<void> logout() async {
+    await Api.clear();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => AuthPage(onDone: () {
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const Messenger()));
+    })), (_) => false);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
+    final wide = constraints.maxWidth >= 900;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(selectedTab == 0 ? 'ХРАМ' : selectedTab == 1 ? 'Профиль' : 'Настройки',
+          style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
+        actions: [
+          if (selectedTab == 0) IconButton(onPressed: findUid, icon: const Icon(Icons.person_search), tooltip: 'Найти по UID'),
+          if (selectedTab == 0) IconButton(onPressed: createGroup, icon: const Icon(Icons.group_add), tooltip: 'Создать группу'),
+          if (wide) IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Выйти'),
+        ],
+      ),
+      body: loading ? const Center(child: CircularProgressIndicator())
+        : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
+            mainAxisSize: MainAxisSize.min, children: [
+              Text(error!, textAlign: TextAlign.center), const SizedBox(height: 12),
+              FilledButton(onPressed: () => setState(() { loading = true; error = null; connect(); }), child: const Text('Повторить')),
+            ])))
+        : wide ? desktopBody() : mobileBody(),
+      bottomNavigationBar: wide || loading || error != null ? null : NavigationBar(
+        selectedIndex: selectedTab,
+        onDestinationSelected: (index) => setState(() { selectedTab = index; active = null; }),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat), label: 'Чаты'),
+          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Профиль'),
+          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Настройки'),
+        ],
+      ),
+    );
+  });
+
+  Widget desktopBody() => Row(children: [
+    NavigationRail(
+      selectedIndex: selectedTab,
+      onDestinationSelected: (index) => setState(() { selectedTab = index; active = null; }),
+      labelType: NavigationRailLabelType.all,
+      destinations: const [
+        NavigationRailDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat), label: Text('Чаты')),
+        NavigationRailDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: Text('Профиль')),
+        NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Настройки')),
+      ],
+    ),
+    const VerticalDivider(width: 1),
+    Expanded(child: selectedTab == 1 ? profilePage() : selectedTab == 2 ? settingsPage() : Row(children: [
+      SizedBox(width: 320, child: chatList()),
+      const VerticalDivider(width: 1),
+      Expanded(child: active == null ? emptyChatPlaceholder() : chatPage()),
+    ])),
+  ]);
+
+  Widget mobileBody() {
+    if (selectedTab == 1) return profilePage();
+    if (selectedTab == 2) return settingsPage();
+    return active == null ? chatList() : chatPage();
+  }
+
+  Widget emptyChatPlaceholder() => Center(child: Column(
+    mainAxisSize: MainAxisSize.min, children: const [
+      Icon(Icons.forum_outlined, size: 64, color: Colors.white24),
+      SizedBox(height: 14),
+      Text('ХРАМ', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+      SizedBox(height: 6),
+      Text('Выбери чат слева или найди друга по UID', style: TextStyle(color: Colors.white54)),
+    ],
+  ));
+
+  Future<void> blockActiveContact() async {
+    if (active == null || active!['isGroup'] == true) return;
+    try {
+      await Api.post('/api/moderation/block', {'targetUid': active!['id']}, auth: true);
+      if (mounted) snack('Пользователь добавлен в блокировку');
+    } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+
+  Future<void> manageBlocks() async {
+    try {
+      final result = await Api.get('/api/moderation/blocks', auth: true);
+      final blocked = (result['blockedUids'] as List? ?? const []).map((e) => e.toString()).toList();
+      if (!mounted) return;
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Заблокированные пользователи'),
+        content: SizedBox(width: 420, height: 320, child: blocked.isEmpty
+          ? const Center(child: Text('Список пуст'))
+          : ListView(children: [
+              for (final uid in blocked)
+                ListTile(title: Text(uid, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: IconButton(icon: const Icon(Icons.lock_open), tooltip: 'Разблокировать',
+                    onPressed: () async {
+                      try {
+                        await Api.delete('/api/moderation/block/${Uri.encodeComponent(uid)}', auth: true);
+                        blocked.remove(uid);
+                        if (mounted) setState(() {});
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        manageBlocks();
+                      } catch (e) { if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString()))); }
+                    }),
+                ),
+            ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть'))],
+      ));
+    } catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
+  }
+
+  Future<void> showMyQr() async {
+    final uid = profile['uid']?.toString() ?? '';
+    if (uid.isEmpty) return snack('UID ещё не загружен');
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Мой QR-код ХРАМа'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        QrImageView(data: uid, version: QrVersions.auto, size: 220, backgroundColor: Colors.white),
+        const SizedBox(height: 10),
+        SelectableText(uid, textAlign: TextAlign.center),
+      ]),
+      actions: [TextButton(onPressed: () { Clipboard.setData(ClipboardData(text: uid)); Navigator.pop(ctx); snack('UID скопирован'); }, child: const Text('Копировать UID')),
+        FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть'))],
+    ));
+  }
+
+  Future<void> editProfile() async {
+    final name = TextEditingController(text: (profile['username'] ?? profile['name'] ?? '').toString());
+    final phone = TextEditingController(text: (profile['phone'] ?? '').toString());
+    var phoneSearchEnabled = profile['phoneSearchEnabled'] == true;
+    final result = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, refresh) => AlertDialog(
+        title: const Text('Изменить профиль'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: name, maxLength: 40, decoration: const InputDecoration(labelText: 'Имя')),
+          TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Телефон (+код страны)')),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: phoneSearchEnabled,
+            onChanged: (value) => refresh(() => phoneSearchEnabled = value),
+            title: const Text('Разрешить поиск по номеру'),
+            subtitle: const Text('Другие смогут найти тебя, если знают номер.'),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, {'save': true}), child: const Text('Сохранить')),
+        ],
+      ),
+    ));
+    if (result?['save'] == true) {
+      try {
+        final saved = await Api.patch('/api/auth/profile', {
+          'username': name.text.trim(),
+          'phone': phone.text.trim(),
+          'avatar': profile['avatar']?.toString() ?? '',
+          'phoneSearchEnabled': phoneSearchEnabled,
+        }, auth: true);
+        if (mounted) setState(() => profile = Map<String, dynamic>.from(saved['user'] as Map));
+        if (mounted) snack('Профиль сохранён');
+      } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+    }
+    name.dispose(); phone.dispose();
+  }
+
+  Widget profilePage() => ListView(padding: const EdgeInsets.all(24), children: [
+    Center(child: Column(children: [
+      CircleAvatar(radius: 42, child: Text(
+        (profile['name'] ?? profile['username'] ?? 'Х').toString().characters.first.toUpperCase(),
+        style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold))),
+      const SizedBox(height: 12),
+      Text(profile['name']?.toString() ?? profile['username']?.toString() ?? 'Пользователь',
+        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 6),
+      const Text('Профиль ХРАМа', style: TextStyle(color: Colors.white54)),
+    ])),
+    const SizedBox(height: 24),
+    Card(child: ListTile(
+      leading: const Icon(Icons.fingerprint, color: Colors.amber),
+      title: const Text('Твой UID'),
+      subtitle: SelectableText(profile['uid']?.toString() ?? 'Не получен'),
+      trailing: IconButton(icon: const Icon(Icons.copy), tooltip: 'Копировать UID',
+        onPressed: () {
+          final uid = profile['uid']?.toString() ?? '';
+          if (uid.isNotEmpty) {
+            Clipboard.setData(ClipboardData(text: uid));
+            snack('UID скопирован');
+          }
+        }),
+    )),
+    Card(child: ListTile(
+      leading: const Icon(Icons.phone_outlined),
+      title: const Text('Телефон'),
+      subtitle: Text(profile['phone']?.toString().isNotEmpty == true ? profile['phone'].toString() : 'Не указан'),
+    )),
+    const SizedBox(height: 12),
+    FilledButton.icon(onPressed: showMyQr, icon: const Icon(Icons.qr_code_2), label: const Text('Показать мой QR-код')),
+    const SizedBox(height: 8),
+    FilledButton.icon(onPressed: editProfile, icon: const Icon(Icons.edit), label: const Text('Изменить профиль')),
+    const SizedBox(height: 8),
+    OutlinedButton.icon(onPressed: () {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => const KhramPersonalRoomPage()));
+    }, icon: const Icon(Icons.auto_awesome), label: const Text('Моя личная комната')),
+    const SizedBox(height: 8),
+    FilledButton.tonalIcon(onPressed: logout, icon: const Icon(Icons.logout), label: const Text('Выйти из аккаунта')),
+  ]);
+
+  Widget settingsPage() => ListView(padding: const EdgeInsets.all(24), children: [
+    const Text('Настройки приложения', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+    const SizedBox(height: 16),
+    Card(child: ListTile(
+      leading: const Icon(Icons.devices, color: Colors.amber),
+      title: const Text('Тип устройства'),
+      subtitle: Text(desktopPlatform ? 'Компьютер — интерфейс для большого экрана' : 'Телефон / планшет — мобильный интерфейс'),
+    )),
+    const Card(child: ListTile(
+      leading: Icon(Icons.cloud_done_outlined),
+      title: Text('Сервер ХРАМА'),
+      subtitle: Text('Подключение к существующему аккаунту и чатам'),
+    )),
+    const Card(child: ListTile(
+      leading: Icon(Icons.info_outline),
+      title: Text('ХРАМ — Native Beta'),
+      subtitle: Text('Ранняя Flutter-версия. Некоторые функции ещё переносятся.'),
+    )),
+    Card(child: ListTile(
+      leading: const Icon(Icons.block),
+      title: const Text('Заблокированные пользователи'),
+      subtitle: const Text('Просмотр и разблокировка'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: manageBlocks,
+    )),
+    const SizedBox(height: 12),
+    OutlinedButton.icon(onPressed: logout, icon: const Icon(Icons.logout), label: const Text('Выйти из аккаунта')),
+  ]);
+
+  Widget chatList() {
+    final all = <Map<String, dynamic>>[
+      ...contacts.map((c) => {'id': c['uid'], 'name': c['name'], 'isGroup': false}),
+      ...groups.map((g) => {'id': g['id'], 'name': g['name'], 'isGroup': true}),
+    ];
+    return Column(children: [
+      if (callId != null) ListTile(
+        leading: const Icon(Icons.call, color: Colors.amber),
+        title: Text((outgoing ? 'Вызов: ' : 'Звонок: ') + (caller ?? 'Контакт')),
+        trailing: IconButton(icon: const Icon(Icons.call_end, color: Colors.red),
+          onPressed: () { socket?.emit('livekit-call-end', {'callId': callId}); setState(() { callId = null; caller = null; }); }),
+      ),
+      Expanded(child: all.isEmpty
+        ? const Center(child: Text('Чатов пока нет. Найди друга по UID.'))
+        : ListView.separated(
+            itemCount: all.length, separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
+            itemBuilder: (ctx, i) {
+              final c = all[i]; final id = c['id'].toString();
+              return ListTile(
+                leading: CircleAvatar(child: Icon(c['isGroup'] == true ? Icons.groups : Icons.person)),
+                title: Text(c['name']?.toString() ?? 'Контакт'),
+                subtitle: Text(c['isGroup'] == true ? 'Группа' : id, maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: (unread[id] ?? 0) > 0 ? CircleAvatar(radius: 12, child: Text(unread[id].toString(), style: const TextStyle(fontSize: 11))) : null,
+                onTap: () => open(c),
+              );
+            },
+          )),
+    ]);
+  }
+  Future<void> messageActions(Map<String, dynamic> message) async {
+    final mine = message['senderUid'] == profile['uid'];
+    final choice = await showModalBottomSheet<String>(context: context, builder: (ctx) => SafeArea(child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final emoji in ['👍','❤️','😂','😮','😢','🔥'])
+          ListTile(leading: Text(emoji, style: const TextStyle(fontSize: 24)), title: Text('Поставить реакцию $emoji'),
+            onTap: () => Navigator.pop(ctx, 'react:$emoji')),
+        if (mine) ListTile(leading: const Icon(Icons.edit), title: const Text('Изменить сообщение'), onTap: () => Navigator.pop(ctx, 'edit')),
+        if (mine) ListTile(leading: const Icon(Icons.delete_outline, color: Colors.redAccent), title: const Text('Удалить сообщение'), onTap: () => Navigator.pop(ctx, 'delete')),
+        if (!mine && active?['isGroup'] != true) ListTile(leading: const Icon(Icons.block), title: const Text('Заблокировать пользователя'), onTap: () => Navigator.pop(ctx, 'block')),
+      ],
+    )));
+    if (choice == null || active == null) return;
+    final targetUid = active!['id'].toString();
+    final isGroup = active!['isGroup'] == true;
+    if (choice.startsWith('react:')) {
+      socket?.emit('toggle-message-reaction', {'msgId': message['id'], 'targetUid': targetUid, 'isGroup': isGroup, 'emoji': choice.substring(6)});
+    } else if (choice == 'edit') {
+      final editor = TextEditingController(text: message['content']?.toString() ?? '');
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Изменить сообщение'),
+        content: TextField(controller: editor, maxLines: 5, maxLength: 100000),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить'))],
+      ));
+      if (ok == true && editor.text.trim().isNotEmpty) {
+        socket?.emit('edit-message', {'msgId': message['id'], 'targetUid': targetUid, 'isGroup': isGroup, 'newContent': editor.text.trim()});
+        setState(() {
+          messages = messages.map((m) => m['id'] == message['id'] ? {...m, 'content': editor.text.trim(), 'edited': true} : m).toList();
+        });
+      }
+      editor.dispose();
+    } else if (choice == 'delete') {
+      socket?.emit('delete-message', {'msgId': message['id'], 'targetUid': targetUid, 'isGroup': isGroup});
+      setState(() => messages.removeWhere((m) => m['id'] == message['id']));
+    } else if (choice == 'block') {
+      await blockActiveContact();
+    }
+  }
+
+  Widget chatPage() => Column(children: [
+    Material(color: const Color(0xFF151A22), child: Row(children: [
+      IconButton(onPressed: () => setState(() => active = null), icon: const Icon(Icons.arrow_back)),
+      Expanded(child: Text(active?['name']?.toString() ?? 'Чат', style: const TextStyle(fontWeight: FontWeight.bold))),
+      if (active?['isGroup'] == true) IconButton(onPressed: manageGroup, icon: const Icon(Icons.group), tooltip: 'Участники группы'),
+      if (active?['isGroup'] != true) IconButton(onPressed: startCall, icon: const Icon(Icons.call, color: Colors.amber)),
+      IconButton(
+        tooltip: 'Функции чата',
+        icon: const Icon(Icons.widgets_outlined),
+        onPressed: () {
+          final chat = active!;
+          Navigator.push(context, MaterialPageRoute(builder: (_) => KhramFeatureHub(
+            targetUid: chat['id'].toString(),
+            isGroup: chat['isGroup'] == true,
+            chatName: chat['name']?.toString() ?? 'Функции чата',
+          )));
+        },
+      ),
+    ])),
+    Expanded(child: messages.isEmpty ? const Center(child: Text('Начни общение 👋')) : ListView.builder(
+      padding: const EdgeInsets.all(12), itemCount: messages.length,
+      itemBuilder: (ctx, i) {
+        final m = messages[i]; final mine = m['senderUid'] == profile['uid'];
+        final reactions = (m['reactions'] as List? ?? const []).whereType<Map>().toList();
+        return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: GestureDetector(
+          onLongPress: () => messageActions(m),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 320), margin: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+            decoration: BoxDecoration(color: mine ? const Color(0xFF4A3516) : const Color(0xFF1B2635), borderRadius: BorderRadius.circular(14)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (m['type'] == 'image' && (m['content']?.toString().startsWith('http') ?? false))
+                ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['content'].toString(), width: 240, height: 190, fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const Text('Не удалось загрузить изображение'))),
+              if ((m['type'] == 'gif' || m['isSticker'] == true) && (m['content']?.toString().startsWith('http') ?? false))
+                ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['content'].toString(), width: 220, height: 190, fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Text('Не удалось загрузить анимацию'))),
+              if (m['type'] == 'file' && m['isSticker'] != true) Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.insert_drive_file_outlined, size: 20),
+                const SizedBox(width: 8),
+                Flexible(child: Text(m['fileName']?.toString() ?? 'Файл', maxLines: 2, overflow: TextOverflow.ellipsis)),
+              ]),
+              if (m['type'] != 'image' && m['type'] != 'file' && m['type'] != 'gif' && m['isSticker'] != true) Text(m['content']?.toString() ?? ''),
+              if (m['edited'] == true) const Text('изменено', style: TextStyle(fontSize: 10, color: Colors.white54)),
+              if (reactions.isNotEmpty) Wrap(spacing: 4, children: [
+                for (final reaction in reactions)
+                  Chip(visualDensity: VisualDensity.compact, label: Text('${reaction['emoji']} ${(reaction['users'] as List? ?? const []).length}', style: const TextStyle(fontSize: 11))),
+              ]),
+              if (mine && m['status'] != null) Align(alignment: Alignment.centerRight, child: Text(
+                m['status'] == 'read' ? 'Прочитано' : m['status'] == 'delivered' ? 'Доставлено' : '',
+                style: const TextStyle(fontSize: 10, color: Colors.white54))),
+            ]),
+          ),
+        ));
+      },
+    )),
+    SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(10, 6, 10, 10), child: Row(children: [
+      IconButton(onPressed: openMediaCatalog, tooltip: 'GIF и стикеры', icon: const Icon(Icons.gif_box_outlined)),
+      IconButton(onPressed: attachFile, tooltip: 'Прикрепить файл', icon: const Icon(Icons.attach_file)),
+      Expanded(child: TextField(controller: input, minLines: 1, maxLines: 5, onSubmitted: (_) => send(),
+        decoration: const InputDecoration(hintText: 'Сообщение…', contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12)))),
+      const SizedBox(width: 8), IconButton.filled(onPressed: send, icon: const Icon(Icons.send)),
+    ]))),
+  ]);
+}
+
+class CallPage extends StatefulWidget {
+  const CallPage({super.key, required this.room, required this.title});
+  final Room room;
+  final String title;
+  @override
+  State<CallPage> createState() => _CallPageState();
+}
+class _CallPageState extends State<CallPage> {
+  bool mic = true, camera = true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.room.addListener(_roomChanged);
+    for (final participant in widget.room.remoteParticipants.values) {
+      participant.addListener(_roomChanged);
+    }
+    widget.room.localParticipant?.addListener(_roomChanged);
+  }
+
+  void _roomChanged() { if (mounted) setState(() {}); }
+
+  @override
+  void dispose() {
+    widget.room.removeListener(_roomChanged);
+    for (final participant in widget.room.remoteParticipants.values) {
+      participant.removeListener(_roomChanged);
+    }
+    widget.room.localParticipant?.removeListener(_roomChanged);
+    super.dispose();
+  }
+
+  Widget _participantTile(String name, VideoTrack? track) => ClipRRect(
+    borderRadius: BorderRadius.circular(14),
+    child: Container(
+      color: const Color(0xFF171D27),
+      child: Stack(fit: StackFit.expand, children: [
+        if (track != null) VideoTrackRenderer(track, fit: VideoViewFit.cover)
+        else const Center(child: Icon(Icons.person, size: 54, color: Colors.white38)),
+        Positioned(left: 10, bottom: 10, child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+          child: Text(name, style: const TextStyle(color: Colors.white)),
+        )),
+      ]),
+    ),
+  );
+
+  List<Widget> _videoTiles() {
+    final tiles = <Widget>[];
+    final local = widget.room.localParticipant;
+    if (local != null) {
+      VideoTrack? track;
+      for (final publication in local.videoTrackPublications) {
+        if (publication.track is VideoTrack) { track = publication.track as VideoTrack; break; }
+      }
+      tiles.add(_participantTile('Вы', track));
+    }
+    for (final participant in widget.room.remoteParticipants.values) {
+      VideoTrack? track;
+      for (final publication in participant.videoTrackPublications) {
+        if (publication.track is VideoTrack) { track = publication.track as VideoTrack; break; }
+      }
+      tiles.add(_participantTile(participant.name.isNotEmpty ? participant.name : 'Участник', track));
+    }
+    return tiles;
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.title)),
+    body: Column(children: [
+      Expanded(child: LayoutBuilder(builder: (context, constraints) {
+        final tiles = _videoTiles();
+        if (tiles.isEmpty) return const Center(child: Text('Подключаем видео…'));
+        final columns = constraints.maxWidth > 700 ? 2 : 1;
+        return GridView.count(
+          padding: const EdgeInsets.all(10),
+          crossAxisCount: columns,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: columns == 1 ? 1.15 : 1.45,
+          children: tiles,
+        );
+      })),
+      Padding(padding: const EdgeInsets.all(24), child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+        IconButton.filled(onPressed: () async { mic = !mic; await widget.room.localParticipant?.setMicrophoneEnabled(mic); setState(() {}); }, icon: Icon(mic ? Icons.mic : Icons.mic_off)),
+        IconButton.filled(onPressed: () async { camera = !camera; await widget.room.localParticipant?.setCameraEnabled(camera); setState(() {}); }, icon: Icon(camera ? Icons.videocam : Icons.videocam_off)),
+        IconButton.filled(style: IconButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(context), icon: const Icon(Icons.call_end)),
+      ])),
+    ]),
+  );
+}
+).hasMatch(normalized)) {
+      snack('Укажи номер в международном формате, например +79990000000');
+      return;
+    }
+    socket?.once('contacts-synced', (d) {
+      if (!mounted) return;
+      final found = maps(d);
+      if (found.isEmpty) { snack('Аккаунт не найден или поиск по номеру отключён'); return; }
+      final user = found.first;
+      open({'id': user['uid'], 'name': user['name'], 'isGroup': false});
+    });
+    socket?.once('phone-search-error', (d) => snack(d is Map ? d['error'].toString() : 'Ошибка поиска'));
+    socket?.emit('sync-contacts', [normalized]);
   }
   Future<void> createGroup() async {
     final name = TextEditingController();
