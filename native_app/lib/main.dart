@@ -427,8 +427,22 @@ class _MessengerState extends State<Messenger> {
       socket?.emit('find-user-by-uid', {'uid': value});
       return;
     }
-    final normalized = value.replaceAll(RegExp(r'[\\s()-]'), '');
-    if (!RegExp(r'^\\+[1-9]\\d{7,14}
+    final normalized = value.replaceAll(RegExp(r'[\s()-]'), '');
+    if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(normalized)) {
+      snack('Укажи номер в международном формате, например +79990000000');
+      return;
+    }
+    socket?.once('contacts-synced', (d) {
+      if (!mounted) return;
+      final found = maps(d);
+      if (found.isEmpty) { snack('Аккаунт не найден или поиск по номеру отключён'); return; }
+      final user = found.first;
+      open({'id': user['uid'], 'name': user['name'], 'isGroup': false});
+    });
+    socket?.once('phone-search-error', (d) => snack(d is Map ? d['error'].toString() : 'Ошибка поиска'));
+    socket?.emit('sync-contacts', [normalized]);
+  }
+
   Future<void> createGroup() async {
     final name = TextEditingController();
     final members = TextEditingController();
