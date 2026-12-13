@@ -1,0 +1,39 @@
+name: Khram Native Desktop
+on:
+  push:
+    branches:
+      - feature/khram-native-app
+  pull_request:
+    branches: [main]
+    paths:
+      - "native_app/**"
+      - ".github/workflows/native-flutter-desktop.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: native_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Windows project
+        run: flutter create --platforms=windows .
+      - name: Install packages
+        run: flutter pub get
+      - name: Analyze app
+        run: flutter analyze --no-fatal-infos lib
+      - name: Build Windows release
+        run: flutter build windows --release --dart-define=KHRAM_API_BASE_URL=https://khram-chat-production.up.railway.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: khram-windows-beta
+          path: native_app/build/windows/x64/runner/Release/
+          if-no-files-found: error
+          retention-days: 14
