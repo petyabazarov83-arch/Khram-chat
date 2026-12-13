@@ -209,6 +209,30 @@ class _KhramFeatureHubState extends State<KhramFeatureHub> {
           title: Text(item['title']?.toString() ?? item['content']?.toString() ?? 'Послание'),
           subtitle: Text(item['detail']?.toString() ?? (item['open_at'] ?? item['eventDate'] ?? '').toString()),
           isThreeLine: true,
+          trailing: PopupMenuButton<String>(
+            tooltip: 'Действия',
+            onSelected: (action) => mutate(() async {
+              final id = item['id']?.toString() ?? '';
+              if (id.isEmpty) return;
+              if (action == 'toggle' && tab == 0) {
+                await Api.patch('/api/boards$chatPath/${Uri.encodeComponent(id)}',
+                  {'done': item['done'] != true}, auth: true);
+              } else if (action == 'delete' && tab == 0) {
+                await Api.delete('/api/boards$chatPath/${Uri.encodeComponent(id)}', auth: true);
+              } else if (action == 'delete' && tab == 1) {
+                await Api.delete('/api/chronicle$chatPath/${Uri.encodeComponent(id)}', auth: true);
+              } else if (action == 'delete' && tab == 2) {
+                await Api.delete('/api/capsules/${Uri.encodeComponent(id)}', auth: true);
+              }
+            }),
+            itemBuilder: (_) => [
+              if (tab == 0) PopupMenuItem(
+                value: 'toggle',
+                child: Text(item['done'] == true ? 'Вернуть в работу' : 'Отметить выполненным'),
+              ),
+              const PopupMenuItem(value: 'delete', child: Text('Удалить / отменить')),
+            ],
+          ),
         )),
     ]);
   }
