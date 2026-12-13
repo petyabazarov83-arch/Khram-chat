@@ -2,6 +2,14 @@ name: Build Khram Android APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "capacitor.config.json"
+      - "public/index.html"
+      - "native/android/**"
+      - ".github/workflows/mobile-build.yml"
   push:
     branches:
       - main
@@ -9,6 +17,8 @@ on:
       - "package.json"
       - "package-lock.json"
       - "capacitor.config.json"
+      - "public/index.html"
+      - "native/android/**"
       - ".github/workflows/mobile-build.yml"
 
 jobs:
@@ -36,16 +46,28 @@ jobs:
                   source = source.replace("mavenCentral()", mirror)
                   path.write_text(source, encoding="utf-8")
           PY
-      - name: Declare WebRTC permissions
+      - name: Install native Android screen sharing bridge
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          import shutil
+          core_dist = Path("node_modules/@capacitor/core/dist")
+          if not core_dist.exists():
+              raise SystemExit("Capacitor core JavaScript bundle is missing")
+          shutil.copytree(core_dist, Path("public/capacitor-core"), dirs_exist_ok=True)
+          root = Path("android/app/src/main")
+          java = root / "java/com/khram/messenger"
+          java.mkdir(parents=True, exist_ok=True)
+          for name in ("KhramScreenSharePlugin.java", "ScreenCaptureService.java", "MainActivity.java"):
+              shutil.copyfile(Path("native/android") / name, java / name)
+          manifest = root / "AndroidManifest.xml"
           source = manifest.read_text(encoding="utf-8")
           required = [
               '<uses-permission android:name="android.permission.CAMERA" />',
               '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
               '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
+              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />',
               '<uses-feature android:name="android.hardware.camera.any" android:required="false" />',
               '<uses-feature android:name="android.hardware.microphone" android:required="false" />',
           ]
@@ -55,6 +77,12 @@ jobs:
                   if end < 0:
                       raise SystemExit("AndroidManifest.xml has no manifest root")
                   source = source[:end + 1] + "\n    " + item + source[end + 1:]
+          service = '<service android:name=".ScreenCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />'
+          if service not in source:
+              marker = "</application>"
+              if marker not in source:
+                  raise SystemExit("AndroidManifest.xml has no application closing tag")
+              source = source.replace(marker, "    " + service + "\n    " + marker)
           manifest.write_text(source, encoding="utf-8")
           PY
       - name: Sync Capacitor

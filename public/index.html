@@ -10,6 +10,13 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="shortcut icon" href="/favicon.svg">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script type="module">
+    if (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) {
+      import('./capacitor-core/index.js')
+        .then(({ registerPlugin }) => { window.KhramScreenShare = registerPlugin('KhramScreenShare'); })
+        .catch(error => console.error('Не удалось подключить нативную демонстрацию экрана:', error));
+    }
+  </script>
 
   <!-- Подключение PWA Manifest и Client Script для приложений -->
   <link rel="manifest" href="manifest.json">
@@ -4607,43 +4614,89 @@
       }
     });
 
-        shareScreenBtn.addEventListener('click', async () => {
+        let nativeScreenShareActive = false;
+    let nativeScreenFrameListener = null;
+    let nativeScreenCanvas = null;
+
+    async function startNativeAndroidScreenShare() {
+      const bridge = window.KhramScreenShare;
+      if (!bridge) throw new Error('Нативный модуль демонстрации не найден. Установите новую сборку ХРАМа.');
+      nativeScreenCanvas = document.createElement('canvas');
+      nativeScreenCanvas.width = 720;
+      nativeScreenCanvas.height = Math.round(720 * (window.screen.height / Math.max(1, window.screen.width)));
+      const context = nativeScreenCanvas.getContext('2d', { alpha: false });
+      nativeScreenFrameListener = await bridge.addListener('frame', payload => {
+        if (!payload?.jpeg) return;
+        const frame = new Image();
+        frame.onload = () => {
+          if (nativeScreenCanvas && context) context.drawImage(frame, 0, 0, nativeScreenCanvas.width, nativeScreenCanvas.height);
+        };
+        frame.src = 'data:image/jpeg;base64,' + payload.jpeg;
+      });
+      try {
+        await bridge.start();
+        const canvasStream = nativeScreenCanvas.captureStream(8);
+        const track = canvasStream.getVideoTracks()[0];
+        if (!track) throw new Error('Не удалось создать видеопоток экрана.');
+        screenStream = canvasStream;
+        nativeScreenShareActive = true;
+        await replaceOutgoingVideoTrack(track);
+        setLocalPreview(canvasStream);
+        shareScreenBtn.textContent = '🖥 Стоп экран';
+        shareScreenBtn.classList.add('danger');
+        track.addEventListener('ended', () => stopScreenSharing(), { once: true });
+      } catch (error) {
+        await bridge.stop().catch(() => {});
+        if (nativeScreenFrameListener) {
+          nativeScreenFrameListener.remove();
+          nativeScreenFrameListener = null;
+        }
+        nativeScreenCanvas = null;
+        throw error;
+      }
+    }
+
+    shareScreenBtn.addEventListener('click', async () => {
+      if (screenStream) {
+        await stopScreenSharing();
+        return;
+      }
+      const capacitor = window.Capacitor;
+      const isAndroidApp = !!(capacitor && (
+        (typeof capacitor.getPlatform === 'function' && capacitor.getPlatform() === 'android') ||
+        (typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && /Android/i.test(navigator.userAgent))
+      ));
+      if (isAndroidApp) {
+        try {
+          await startNativeAndroidScreenShare();
+        } catch (error) {
+          alert('Не удалось запустить демонстрацию экрана: ' + (error.message || error));
+        }
+        return;
+      }
       if (!window.isSecureContext) {
         return alert('Для демонстрации экрана откройте ХРАМ через защищённое HTTPS-соединение.');
       }
       if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
-        return alert('Этот браузер не предоставляет функцию демонстрации экрана. На телефонах она доступна не во всех браузерах; попробуйте обновлённый Chrome на Android или системное приложение, если используете iPhone.');
+        return alert('На этом устройстве браузер не поддерживает демонстрацию экрана. В мобильном APK нужна нативная поддержка.');
       }
-      if (!screenStream) {
-        let capturedStream = null;
-        try {
-          capturedStream = await navigator.mediaDevices.getDisplayMedia({
-            video: {
-              frameRate: { ideal: 15, max: 30 },
-              width: { ideal: 1920 },
-              height: { ideal: 1080 }
-            },
-            audio: false
-          });
-          const screenTrack = capturedStream.getVideoTracks()[0];
-          if (!screenTrack) throw new Error('Браузер не предоставил видеодорожку экрана.');
-          await replaceOutgoingVideoTrack(screenTrack);
-          screenStream = capturedStream;
-          setLocalPreview(screenStream);
-          shareScreenBtn.textContent = '🖥 Стоп экран';
-          shareScreenBtn.classList.add('danger');
-          screenTrack.addEventListener('ended', () => stopScreenSharing(), { once: true });
-        } catch (error) {
-          if (capturedStream && capturedStream !== screenStream) {
-            capturedStream.getTracks().forEach(track => track.stop());
-          }
-          if (screenStream) await stopScreenSharing();
-          if (error.name !== 'NotAllowedError') {
-            alert('Не удалось запустить демонстрацию: ' + (error.message || error));
-          }
-        }
-      } else {
-        await stopScreenSharing();
+      let capturedStream = null;
+      try {
+        capturedStream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 15, max: 30 }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false
+        });
+        const screenTrack = capturedStream.getVideoTracks()[0];
+        if (!screenTrack) throw new Error('Не получена видеодорожка экрана.');
+        await replaceOutgoingVideoTrack(screenTrack);
+        screenStream = capturedStream;
+        setLocalPreview(screenStream);
+        shareScreenBtn.textContent = '🖥 Стоп экран';
+        shareScreenBtn.classList.add('danger');
+        screenTrack.addEventListener('ended', () => stopScreenSharing(), { once: true });
+      } catch (error) {
+        if (capturedStream && capturedStream !== screenStream) capturedStream.getTracks().forEach(track => track.stop());
+        if (error.name !== 'NotAllowedError') alert('Не удалось запустить демонстрацию: ' + (error.message || error));
       }
     });
 
@@ -4653,6 +4706,18 @@
         if (cameraTrack) await replaceOutgoingVideoTrack(cameraTrack);
       } catch (error) {
         console.warn('Не удалось вернуть камеру в звонок:', error);
+      }
+      if (nativeScreenShareActive) {
+        const bridge = window.Capacitor?.Plugins?.KhramScreenShare;
+        if (bridge) {
+          try { await bridge.stop(); } catch (error) { console.warn('Не удалось остановить системную демонстрацию:', error); }
+        }
+        if (nativeScreenFrameListener) {
+          try { await nativeScreenFrameListener.remove(); } catch (_) {}
+          nativeScreenFrameListener = null;
+        }
+        nativeScreenShareActive = false;
+        nativeScreenCanvas = null;
       }
       if (screenStream) {
         screenStream.getTracks().forEach(track => track.stop());
