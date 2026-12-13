@@ -322,6 +322,14 @@ class _MessengerState extends State<Messenger> {
         setState(() => messages.add(m));
       }
     });
+    s.on('livekit-group-call-started', (d) {
+      if (d is Map && mounted && d['fromUid'] != profile['uid']) {
+        showIncomingGroupCall(Map<String, dynamic>.from(d));
+      }
+    });
+    s.on('livekit-group-call-ended', (d) {
+      if (mounted && d is Map) snack('Групповой звонок завершён');
+    });
     s.on('livekit-incoming-call', (d) {
       if (d is Map && mounted) {
         callId = d['callId'].toString(); caller = d['fromName']?.toString() ?? 'Контакт'; outgoing = false;
@@ -657,7 +665,17 @@ class _MessengerState extends State<Messenger> {
   }
 
   Future<void> startCall() async {
-    if (active == null || active!['isGroup'] == true) { snack('Пока доступны личные звонки; групповые добавим следующим этапом.'); return; }
+    if (active == null) return;
+    if (active!['isGroup'] == true) {
+      try {
+        final groupId = active!['id'].toString();
+        final result = await Api.post('/api/livekit/group-calls', {'groupId': groupId}, auth: true);
+        await joinGroupCall(groupId, result['callId'].toString(), initialData: result);
+      } catch (e) {
+        snack(e.toString().replaceFirst('Exception: ', ''));
+      }
+      return;
+    }
     try {
       final result = await Api.post('/api/livekit/calls', {'targetUid': active!['id']}, auth: true);
       callId = result['callId'].toString(); caller = active!['name']?.toString() ?? 'Контакт'; outgoing = true;
@@ -665,6 +683,57 @@ class _MessengerState extends State<Messenger> {
       snack('Вызываем ' + caller!);
     } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
   }
+  Future<void> showIncomingGroupCall(Map<String, dynamic> data) async {
+    final groupId = data['groupId']?.toString() ?? '';
+    final callId = data['callId']?.toString() ?? '';
+    if (groupId.isEmpty || callId.isEmpty || !mounted) return;
+    final group = groups.cast<Map<String, dynamic>?>().firstWhere(
+      (item) => item?['id']?.toString() == groupId, orElse: () => null,
+    );
+    final groupName = group?['name']?.toString() ?? 'Группа';
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Групповой звонок'),
+        content: Text('${data['fromName'] ?? 'Участник'} приглашает в звонок «$groupName».'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Позже')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Присоединиться')),
+        ],
+      ),
+    );
+    if (accepted == true && mounted) await joinGroupCall(groupId, callId);
+  }
+
+  Future<void> joinGroupCall(String groupId, String callId, {Map<String, dynamic>? initialData}) async {
+    try {
+      final data = initialData ?? await Api.post('/api/livekit/group-token', {
+        'groupId': groupId, 'callId': callId,
+      }, auth: true);
+      final room = Room();
+      await room.connect(data['url'].toString(), data['token'].toString());
+      await room.localParticipant?.setMicrophoneEnabled(true);
+      await room.localParticipant?.setCameraEnabled(true);
+      if (!mounted) {
+        await room.disconnect();
+        socket?.emit('livekit-group-call-leave', {'groupId': groupId});
+        return;
+      }
+      final group = groups.cast<Map<String, dynamic>?>().firstWhere(
+        (item) => item?['id']?.toString() == groupId, orElse: () => null,
+      );
+      await Navigator.push(context, MaterialPageRoute(
+        builder: (_) => CallPage(room: room, title: group?['name']?.toString() ?? 'Групповой звонок'),
+      ));
+      await room.disconnect();
+      socket?.emit('livekit-group-call-leave', {'groupId': groupId});
+    } catch (e) {
+      socket?.emit('livekit-group-call-leave', {'groupId': groupId});
+      if (mounted) snack('Не удалось подключиться к групповому звонку: ${e.toString().replaceFirst('Exception: ', '')}');
+    }
+  }
+
   Future<void> showIncoming(String id) async {
     final accepted = await showDialog<bool>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(
       title: const Text('Входящий звонок'), content: Text('Звонит: ' + (caller ?? 'Контакт')),
@@ -1142,7 +1211,7 @@ class _MessengerState extends State<Messenger> {
       IconButton(onPressed: () => setState(() => active = null), icon: const Icon(Icons.arrow_back)),
       Expanded(child: Text(active?['name']?.toString() ?? 'Чат', style: const TextStyle(fontWeight: FontWeight.bold))),
       if (active?['isGroup'] == true) IconButton(onPressed: manageGroup, icon: const Icon(Icons.group), tooltip: 'Участники группы'),
-      if (active?['isGroup'] != true) IconButton(onPressed: startCall, icon: const Icon(Icons.call, color: Colors.amber)),
+      IconButton(onPressed: startCall, icon: const Icon(Icons.call, color: Colors.amber), tooltip: active?['isGroup'] == true ? 'Групповой звонок' : 'Позвонить'),
       IconButton(
         tooltip: 'Функции чата',
         icon: const Icon(Icons.widgets_outlined),
