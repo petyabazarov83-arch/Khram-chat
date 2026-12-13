@@ -43,6 +43,14 @@ class Api {
     if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
     return data;
   }
+  static Future<Map<String, dynamic>> patch(String path, Map<String, dynamic> body, {bool auth = false}) async {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
+    final r = await http.patch(uri(path), headers: headers, body: jsonEncode(body)).timeout(const Duration(seconds: 25));
+    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
+    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
+    return data;
+  }
   static Future<void> save(String value) async { token = value; await storage.write(key: 'khram_session', value: value); }
   static Future<void> clear() async { token = null; await storage.delete(key: 'khram_session'); }
 }
@@ -369,6 +377,35 @@ class _MessengerState extends State<Messenger> {
     ],
   ));
 
+  Future<void> editProfile() async {
+    final name = TextEditingController(text: (profile['username'] ?? profile['name'] ?? '').toString());
+    final phone = TextEditingController(text: (profile['phone'] ?? '').toString());
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Изменить профиль'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: name, maxLength: 40, decoration: const InputDecoration(labelText: 'Имя')),
+        TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Телефон (+код страны)')),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить')),
+      ],
+    ));
+    if (ok == true) {
+      try {
+        final result = await Api.patch('/api/auth/profile', {
+          'username': name.text.trim(),
+          'phone': phone.text.trim(),
+          'avatar': profile['avatar']?.toString() ?? '',
+          'phoneSearchEnabled': profile['phoneSearchEnabled'] == true,
+        }, auth: true);
+        if (mounted) setState(() => profile = Map<String, dynamic>.from(result['user'] as Map));
+        if (mounted) snack('Профиль сохранён');
+      } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+    }
+    name.dispose(); phone.dispose();
+  }
+
   Widget profilePage() => ListView(padding: const EdgeInsets.all(24), children: [
     Center(child: Column(children: [
       CircleAvatar(radius: 42, child: Text(
@@ -400,6 +437,8 @@ class _MessengerState extends State<Messenger> {
       subtitle: Text(profile['phone']?.toString().isNotEmpty == true ? profile['phone'].toString() : 'Не указан'),
     )),
     const SizedBox(height: 12),
+    FilledButton.icon(onPressed: editProfile, icon: const Icon(Icons.edit), label: const Text('Изменить профиль')),
+    const SizedBox(height: 8),
     FilledButton.tonalIcon(onPressed: logout, icon: const Icon(Icons.logout), label: const Text('Выйти из аккаунта')),
   ]);
 
