@@ -1,61 +1,67 @@
-# Khram Relay prototype
+# Khram LiveKit Cloud 1:1 prototype
 
 ## Goal
 
-Prototype a first-party media relay for Khram calls without depending on a third-party TURN credential provider.
+Evaluate LiveKit Cloud as an SFU for Khram 1:1 calls. Start on the free testing plan, keep the current direct WebRTC implementation available, and do not change production behavior until real-device tests pass.
 
-## Current call architecture
+## Current call architecture (inspected 13 December 2026)
 
-- `server.js` provides authenticated Socket.IO signaling for direct and group calls.
-- `GET /api/ice-config` currently returns public STUN servers and optionally static TURN credentials from environment variables.
-- The browser creates WebRTC peer connections; Socket.IO forwards offers, answers, and ICE candidates. It does not carry the audio/video media stream.
+- `server.js` provides authenticated Socket.IO signaling.
+- Direct calls currently use `call-user`, `incoming-call`, `make-answer`, `call-answered`, and `ice-candidate`.
+- Group calls currently exchange peer-to-peer offers and answers through `group-call-*` Socket.IO events.
+- The browser creates `RTCPeerConnection` objects and sends media directly between participants.
+- `GET /api/ice-config` returns public STUN servers and optionally TURN credentials from server environment variables.
+- Socket.IO carries signaling only, not audio/video media.
+- `package.json` currently has no LiveKit SDK dependency.
 
-## Proposed direction
+## Selected prototype
 
-Use a dedicated WebRTC SFU (Selective Forwarding Unit), initially evaluating mediasoup.
+Use **LiveKit Cloud** first, rather than deploying a self-hosted media server. The project endpoint supplied by the owner is `wss://khram-fk6hli2w.livekit.cloud`.
 
-An SFU is different from a TURN server:
-- TURN forwards encrypted peer-to-peer packets when a direct route cannot be established.
-- An SFU terminates WebRTC transport at the server and forwards media tracks to other participants. This is useful for group calls and can also support 1:1 calls, but it changes the call architecture.
+The LiveKit server SDK documentation specifies that access tokens must be minted by a backend using the API key and API secret. The API secret must never be shipped to the browser or stored in GitHub source. The browser receives only a short-lived participant token.
 
-## Non-negotiable constraints
+Official references:
+- https://docs.livekit.io/reference/server-sdk-js/
+- https://docs.livekit.io/frontends/build/authentication/
+- https://docs.livekit.io/frontends/reference/tokens-grants/
 
-- Keep the existing direct WebRTC path as the default during the experiment.
-- Do not change production call behavior or merge this prototype automatically.
-- Do not send audio/video through Socket.IO or ordinary HTTP endpoints.
-- Keep DTLS-SRTP transport encryption enabled; never log or persist media.
-- Authenticate every room join and verify group membership server-side.
-- Apply room/participant limits, rate limits, and resource limits.
-- Do not expose server secrets or permanent credentials to clients.
-- Do not claim cross-country connectivity until tested on real networks and devices.
+## Required server design
 
-## Hosting gate
+1. Add server-only configuration: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET`.
+2. Add an authenticated token endpoint protected by the existing `auth.httpAuth` middleware.
+3. Do not let clients choose arbitrary room names or identities. The server must create and track a pending 1:1 call invitation, bind the opaque call ID to the two authenticated user UIDs, and issue room tokens only to those two participants.
+4. Give each token only the room-join, publish, and subscribe permissions required for the call, with a short expiry.
+5. Apply request throttling, room/participant limits, and cleanup when calls end or time out.
+6. Never log API secrets, access tokens, audio, or video.
 
-A real SFU needs a host that supports inbound UDP media ports, suitable public networking, and enough bandwidth/CPU. The current app hosting service must not be assumed to support this merely because it hosts the Node.js signaling server.
+## Frontend integration plan
 
-Before implementing media transport, verify:
-1. UDP port range can be opened and reached from the public internet.
-2. The service has a stable public IP or supported public UDP ingress.
-3. TLS certificate/domain and ICE configuration can be supplied.
-4. Bandwidth limits and costs are understood.
+1. Add the supported LiveKit browser client SDK.
+2. Add a separate LiveKit call path for 1:1 calls; do not rewrite the existing WebRTC path.
+3. Keep the existing UI, call history, missed-call timeout, and end-call behavior.
+4. If LiveKit setup or connection fails, leave the existing direct WebRTC option available rather than silently switching call state.
+5. Add group calls only after 1:1 calls pass testing.
 
-If the current host cannot meet these requirements, deploy the SFU as a separate service on a UDP-capable host. Do not silently fall back to a paid plan.
+## Test gates
 
-## Prototype phases
+- First verify token issuance and authorization with two test accounts.
+- Test desktop-to-desktop, Android-to-Android, Android-to-desktop, and iPhone-to-Android.
+- Test users on separate Wi-Fi/mobile networks and in the countries where testers are located.
+- Verify microphone/camera permissions, mute, camera switch, reconnect, call timeout, and clean hang-up.
+- Check LiveKit Cloud usage limits before expanding testing. Do not enable paid usage or purchase hosting without explicit adult involvement.
 
-1. Inspect and document the existing browser call lifecycle and signaling contracts.
-2. Validate hosting/network requirements before adding an SFU dependency.
-3. Build an isolated 1:1 SFU proof of concept on a feature branch.
-4. Add group-call support only after 1:1 media is stable.
-5. Test Android, desktop, and iPhone across separate Wi-Fi/mobile networks and multiple countries.
-6. Keep the existing P2P path available as a fallback until the prototype passes tests.
+## Safety and preservation constraints
 
-## Current hosting finding (December 2026)
-
-The current Khram application runs on Railway. Railway public networking documents HTTP/HTTPS ingress, and its TCP Proxy exposes raw TCP services. Railway private networking allows UDP only between services inside the same Railway environment; it is not public ingress for browsers and phones. Therefore, do not assume a public mediasoup UDP listener can be reached through the current Railway app service. A public SFU will likely need a separate UDP-capable host, or a separately validated transport design. This must be confirmed before spending money or changing production.
+- Keep the existing direct WebRTC implementation intact as a fallback.
+- Do not change `main`, the production Railway service, or database data during the prototype.
+- Do not modify `backup/pre-khram-merge-2026-12-10`.
+- Do not expose permanent credentials to clients or commit them to the repository.
+- Do not send audio/video through Socket.IO or ordinary HTTP.
+- Do not claim cross-country connectivity until it has been tested on real devices and networks.
 
 ## Current status
 
-Branch created from `main`: `feature/khram-relay-prototype`.
-
-No production files, deployment settings, database data, or existing backup branches have been changed.
+- Existing direct-call and group-call signaling contracts inspected.
+- LiveKit Cloud project created by the owner.
+- Project endpoint recorded above; no API key or secret is stored in this repository.
+- No LiveKit SDK, token endpoint, frontend media path, deployment variables, or production settings have been changed yet.
