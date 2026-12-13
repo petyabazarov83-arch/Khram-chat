@@ -1252,7 +1252,13 @@ class _MessengerState extends State<Messenger> {
                 KhramVoicePlayer(url: m['content'].toString()),
               if (m['type'] == 'circle' && (m['content']?.toString().startsWith('http') ?? false))
                 KhramVideoNotePlayer(url: m['content'].toString()),
-              if (m['type'] != 'image' && m['type'] != 'file' && m['type'] != 'gif' && m['type'] != 'audio' && m['type'] != 'circle' && m['isSticker'] != true) Text(m['content']?.toString() ?? ''),
+              if (m['type'] == 'call_event') Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(m['callStatus'] == 'missed' ? Icons.call_missed : Icons.call, size: 19,
+                  color: m['callStatus'] == 'missed' ? Colors.redAccent : Colors.greenAccent),
+                const SizedBox(width: 7),
+                Flexible(child: Text(m['content']?.toString() ?? 'Звонок')),
+              ]),
+              if (m['type'] != 'image' && m['type'] != 'file' && m['type'] != 'gif' && m['type'] != 'audio' && m['type'] != 'circle' && m['type'] != 'call_event' && m['isSticker'] != true) Text(m['content']?.toString() ?? ''),
               if (m['edited'] == true) const Text('изменено', style: TextStyle(fontSize: 10, color: Colors.white54)),
               if (reactions.isNotEmpty) Wrap(spacing: 4, children: [
                 for (final reaction in reactions)
