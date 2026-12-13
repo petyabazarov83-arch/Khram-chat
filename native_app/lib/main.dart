@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:http_parser/http_parser.dart';
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
@@ -46,6 +47,17 @@ class Api {
     final response = await http.Response.fromStream(streamed);
     final data = response.body.isEmpty ? <String, dynamic>{} : (jsonDecode(response.body) as Map).cast<String, dynamic>();
     if (response.statusCode < 200 || response.statusCode >= 300) throw Exception(data['error'] ?? 'Не удалось загрузить файл.');
+    return data;
+  }
+  static Future<Map<String, dynamic>> uploadSticker(String name, String fileName, String mime, Uint8List bytes) async {
+    final request = http.MultipartRequest('POST', uri('/api/stickers'));
+    if (token != null) request.headers['Authorization'] = 'Bearer ' + token!;
+    request.fields['name'] = name;
+    request.files.add(http.MultipartFile.fromBytes('image', bytes, filename: fileName, contentType: MediaType.parse(mime)));
+    final streamed = await request.send().timeout(const Duration(minutes: 2));
+    final response = await http.Response.fromStream(streamed);
+    final data = response.body.isEmpty ? <String, dynamic>{} : (jsonDecode(response.body) as Map).cast<String, dynamic>();
+    if (response.statusCode < 200 || response.statusCode >= 300) throw Exception(data['error'] ?? 'Не удалось сохранить стикер.');
     return data;
   }
   static Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body, {bool auth = false}) async {
@@ -317,6 +329,19 @@ class _MessengerState extends State<Messenger> {
     setState(() { active = chat; messages = []; });
     socket?.emit('get-chat-history', {'targetUid': chat['id'], 'isGroup': chat['isGroup'] == true});
   }
+  Future<void> openMediaCatalog() async {
+    if (active == null) return;
+    final selected = await Navigator.push<Map<String, dynamic>>(context, MaterialPageRoute(
+      builder: (_) => KhramMediaPicker(),
+    ));
+    if (selected == null || active == null) return;
+    socket?.emit('chat message', {
+      'id': 'native-' + DateTime.now().microsecondsSinceEpoch.toString(),
+      'targetUid': active!['id'], 'isGroup': active!['isGroup'] == true,
+      ...selected,
+    });
+  }
+
   Future<void> attachFile() async {
     if (active == null) return;
     try {
@@ -809,6 +834,9 @@ class _MessengerState extends State<Messenger> {
               if (m['type'] == 'image' && (m['content']?.toString().startsWith('http') ?? false))
                 ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['content'].toString(), width: 240, height: 190, fit: BoxFit.cover,
                   errorBuilder: (_, __, ___) => const Text('Не удалось загрузить изображение'))),
+              if ((m['type'] == 'gif' || m['isSticker'] == true) && (m['content']?.toString().startsWith('http') ?? false))
+                ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['content'].toString(), width: 220, height: 190, fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Text('Не удалось загрузить анимацию'))),
               if (m['type'] == 'file') Row(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.insert_drive_file_outlined, size: 20),
                 const SizedBox(width: 8),
@@ -829,6 +857,7 @@ class _MessengerState extends State<Messenger> {
       },
     )),
     SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(10, 6, 10, 10), child: Row(children: [
+      IconButton(onPressed: openMediaCatalog, tooltip: 'GIF и стикеры', icon: const Icon(Icons.gif_box_outlined)),
       IconButton(onPressed: attachFile, tooltip: 'Прикрепить файл', icon: const Icon(Icons.attach_file)),
       Expanded(child: TextField(controller: input, minLines: 1, maxLines: 5, onSubmitted: (_) => send(),
         decoration: const InputDecoration(hintText: 'Сообщение…', contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12)))),
