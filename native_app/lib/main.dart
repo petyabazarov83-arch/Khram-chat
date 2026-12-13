@@ -660,6 +660,10 @@ class _MessengerState extends State<Messenger> {
     const SizedBox(height: 12),
     FilledButton.icon(onPressed: editProfile, icon: const Icon(Icons.edit), label: const Text('Изменить профиль')),
     const SizedBox(height: 8),
+    OutlinedButton.icon(onPressed: () {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => const KhramPersonalRoomPage()));
+    }, icon: const Icon(Icons.auto_awesome), label: const Text('Моя личная комната')),
+    const SizedBox(height: 8),
     FilledButton.tonalIcon(onPressed: logout, icon: const Icon(Icons.logout), label: const Text('Выйти из аккаунта')),
   ]);
 
