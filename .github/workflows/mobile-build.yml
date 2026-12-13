@@ -2,6 +2,14 @@ name: Build Khram Android APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "capacitor.config.json"
+      - "public/index.html"
+      - "native/android/**"
+      - ".github/workflows/mobile-build.yml"
   push:
     branches:
       - main
@@ -9,6 +17,8 @@ on:
       - "package.json"
       - "package-lock.json"
       - "capacitor.config.json"
+      - "public/index.html"
+      - "native/android/**"
       - ".github/workflows/mobile-build.yml"
 
 jobs:
