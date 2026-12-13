@@ -215,12 +215,12 @@ class _KhramFeatureHubState extends State<KhramFeatureHub> {
               final id = item['id']?.toString() ?? '';
               if (id.isEmpty) return;
               if (action == 'toggle' && tab == 0) {
-                await Api.patch('/api/boards$chatPath/${Uri.encodeComponent(id)}',
+                await Api.patch('/api/boards/${Uri.encodeComponent(widget.targetUid)}/${Uri.encodeComponent(id)}$chatQuery',
                   {'done': item['done'] != true}, auth: true);
               } else if (action == 'delete' && tab == 0) {
-                await Api.delete('/api/boards$chatPath/${Uri.encodeComponent(id)}', auth: true);
+                await Api.delete('/api/boards/${Uri.encodeComponent(widget.targetUid)}/${Uri.encodeComponent(id)}$chatQuery', auth: true);
               } else if (action == 'delete' && tab == 1) {
-                await Api.delete('/api/chronicle$chatPath/${Uri.encodeComponent(id)}', auth: true);
+                await Api.delete('/api/chronicle/${Uri.encodeComponent(widget.targetUid)}/${Uri.encodeComponent(id)}$chatQuery', auth: true);
               } else if (action == 'delete' && tab == 2) {
                 await Api.delete('/api/capsules/${Uri.encodeComponent(id)}', auth: true);
               }
