@@ -726,9 +726,9 @@ class _MessengerState extends State<Messenger> {
           snack('Изображение слишком большое даже после сжатия.');
           return;
         }
-        refresh(() => avatar = 'data:image/jpeg;base64,\${base64Encode(encoded)}');
+        refresh(() => avatar = 'data:image/jpeg;base64,${base64Encode(encoded)}');
       } catch (e) {
-        snack('Не удалось обработать фото: \${e.toString().replaceFirst('Exception: ', '')}');
+        snack('Не удалось обработать фото: ${e.toString().replaceFirst('Exception: ', '')}');
       } finally {
         refresh(() => selectingAvatar = false);
       }
