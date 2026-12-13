@@ -32,19 +32,19 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          path = Path('android/app/build.gradle.kts')
-          if path.exists():
-              source = path.read_text()
-              source = source.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = 36')
-              path.write_text(source)
-          else:
-              path = Path('android/app/build.gradle')
-              if not path.exists():
-                  raise SystemExit('Android app Gradle file was not generated')
-              source = path.read_text()
-              source = source.replace('compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 36')
-              path.write_text(source)
-          print('Configured Android compile SDK 36')
+          import re
+          candidates = [Path('android/app/build.gradle.kts'), Path('android/app/build.gradle')]
+          path = next((p for p in candidates if p.exists()), None)
+          if path is None:
+              raise SystemExit('Android app Gradle file was not generated')
+          source = path.read_text()
+          updated, count = re.subn(r'compileSdk\\s*(?:=|Version)?\\s*flutter\\.compileSdkVersion', 'compileSdk = 36', source)
+          if count == 0:
+              updated, count = re.subn(r'compileSdk(?:Version)?\\s*(?:=)?\\s*34', 'compileSdk = 36', source)
+          if count == 0 and not re.search(r'compileSdk\\s*=\\s*36|compileSdkVersion\\s+36|compileSdk\\s+36', source):
+              raise SystemExit('Could not safely set compileSdk to 36; inspect generated Gradle file')
+          path.write_text(updated)
+          print(f'Configured Android compile SDK 36 in {path}; replacements={count}')
           PY
       - name: Fix missing AndroidX Camera dependency
         run: |
