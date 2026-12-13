@@ -18,6 +18,7 @@ import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'feature_hub.dart';
+import 'constellation_page.dart';
 
 const apiBase = String.fromEnvironment('KHRAM_API_BASE_URL', defaultValue: 'https://khram-chat-production.up.railway.app');
 
@@ -777,6 +778,14 @@ class _MessengerState extends State<Messenger> {
         actions: [
           if (selectedTab == 0) IconButton(onPressed: findUid, icon: const Icon(Icons.person_search), tooltip: 'Найти контакт'),
           if (selectedTab == 0) IconButton(onPressed: createGroup, icon: const Icon(Icons.group_add), tooltip: 'Создать группу'),
+          if (selectedTab == 0) IconButton(onPressed: () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => KhramConstellationPage(
+              contacts: contacts, groups: groups, onOpenChat: (chat) {
+                Navigator.pop(context);
+                open(chat);
+              },
+            )));
+          }, icon: const Icon(Icons.auto_awesome), tooltip: 'Созвездие ХРАМА'),
           if (wide) IconButton(onPressed: logout, icon: const Icon(Icons.logout), tooltip: 'Выйти'),
         ],
       ),
