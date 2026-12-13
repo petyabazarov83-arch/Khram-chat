@@ -833,11 +833,82 @@ class CallPage extends StatefulWidget {
 }
 class _CallPageState extends State<CallPage> {
   bool mic = true, camera = true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.room.addListener(_roomChanged);
+    for (final participant in widget.room.remoteParticipants.values) {
+      participant.addListener(_roomChanged);
+    }
+    widget.room.localParticipant?.addListener(_roomChanged);
+  }
+
+  void _roomChanged() { if (mounted) setState(() {}); }
+
+  @override
+  void dispose() {
+    widget.room.removeListener(_roomChanged);
+    for (final participant in widget.room.remoteParticipants.values) {
+      participant.removeListener(_roomChanged);
+    }
+    widget.room.localParticipant?.removeListener(_roomChanged);
+    super.dispose();
+  }
+
+  Widget _participantTile(String name, VideoTrack? track) => ClipRRect(
+    borderRadius: BorderRadius.circular(14),
+    child: Container(
+      color: const Color(0xFF171D27),
+      child: Stack(fit: StackFit.expand, children: [
+        if (track != null) VideoTrackRenderer(track, fit: VideoViewFit.cover)
+        else const Center(child: Icon(Icons.person, size: 54, color: Colors.white38)),
+        Positioned(left: 10, bottom: 10, child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+          child: Text(name, style: const TextStyle(color: Colors.white)),
+        )),
+      ]),
+    ),
+  );
+
+  List<Widget> _videoTiles() {
+    final tiles = <Widget>[];
+    final local = widget.room.localParticipant;
+    if (local != null) {
+      VideoTrack? track;
+      for (final publication in local.videoTrackPublications) {
+        if (publication.track is VideoTrack) { track = publication.track as VideoTrack; break; }
+      }
+      tiles.add(_participantTile('Вы', track));
+    }
+    for (final participant in widget.room.remoteParticipants.values) {
+      VideoTrack? track;
+      for (final publication in participant.videoTrackPublications) {
+        if (publication.track is VideoTrack) { track = publication.track as VideoTrack; break; }
+      }
+      tiles.add(_participantTile(participant.name.isNotEmpty ? participant.name : 'Участник', track));
+    }
+    return tiles;
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.title)),
     body: Column(children: [
-      Expanded(child: Center(child: Text(widget.room.remoteParticipants.isEmpty ? 'Ожидаем участника…' : 'Соединение установлено', style: const TextStyle(fontSize: 19)))),
+      Expanded(child: LayoutBuilder(builder: (context, constraints) {
+        final tiles = _videoTiles();
+        if (tiles.isEmpty) return const Center(child: Text('Подключаем видео…'));
+        final columns = constraints.maxWidth > 700 ? 2 : 1;
+        return GridView.count(
+          padding: const EdgeInsets.all(10),
+          crossAxisCount: columns,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: columns == 1 ? 1.15 : 1.45,
+          children: tiles,
+        );
+      })),
       Padding(padding: const EdgeInsets.all(24), child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
         IconButton.filled(onPressed: () async { mic = !mic; await widget.room.localParticipant?.setMicrophoneEnabled(mic); setState(() {}); }, icon: Icon(mic ? Icons.mic : Icons.mic_off)),
         IconButton.filled(onPressed: () async { camera = !camera; await widget.room.localParticipant?.setCameraEnabled(camera); setState(() {}); }, icon: Icon(camera ? Icons.videocam : Icons.videocam_off)),
