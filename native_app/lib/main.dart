@@ -11,6 +11,7 @@ import 'package:http_parser/http_parser.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:image/image.dart' as img;
 import 'package:record/record.dart' as audio_record;
+import 'package:flutter_background/flutter_background.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:camera/camera.dart' as camera;
 import 'native_media.dart';
