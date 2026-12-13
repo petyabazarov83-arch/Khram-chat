@@ -50,6 +50,10 @@ If the current host cannot meet these requirements, deploy the SFU as a separate
 5. Test Android, desktop, and iPhone across separate Wi-Fi/mobile networks and multiple countries.
 6. Keep the existing P2P path available as a fallback until the prototype passes tests.
 
+## Current hosting finding (December 2026)
+
+The current Khram application runs on Railway. Railway public networking documents HTTP/HTTPS ingress, and its TCP Proxy exposes raw TCP services. Railway private networking allows UDP only between services inside the same Railway environment; it is not public ingress for browsers and phones. Therefore, do not assume a public mediasoup UDP listener can be reached through the current Railway app service. A public SFU will likely need a separate UDP-capable host, or a separately validated transport design. This must be confirmed before spending money or changing production.
+
 ## Current status
 
 Branch created from `main`: `feature/khram-relay-prototype`.
