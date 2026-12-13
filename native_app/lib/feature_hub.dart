@@ -192,7 +192,29 @@ class _KhramFeatureHubState extends State<KhramFeatureHub> {
         if (game['status'] == 'active' && !alreadyAnswered)
           FilledButton(onPressed: busy || selectedAnswer == null ? null : () => answerGame(gameId), child: const Text('Ответить')),
         Text('Ответов: ${game['answerCount'] ?? 0} · Статус: ${game['status'] ?? ''}'),
-        if (game['status'] == 'finished') Text('Индекс правильного ответа: ${game['correctIndex'] ?? '—'}'),
+        const SizedBox(height: 14),
+        const Text('Результаты', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        ...((game['scores'] as List? ?? const []).whereType<Map>().isEmpty
+          ? [const ListTile(dense: true, leading: Icon(Icons.emoji_events_outlined), title: Text('Пока нет результатов'))]
+          : (game['scores'] as List).whereType<Map>().map((score) => ListTile(
+              dense: true,
+              leading: const Icon(Icons.emoji_events_outlined, color: Colors.amber),
+              title: Text(score['name']?.toString() ?? 'Участник'),
+              trailing: Text('${score['score'] ?? 0} очк.', style: const TextStyle(fontWeight: FontWeight.bold)),
+            ))),
+        if (game['status'] == 'finished') ...[
+          const SizedBox(height: 8),
+          Builder(builder: (_) {
+            final correct = game['correctIndex'];
+            final correctIndex = correct is int ? correct : int.tryParse(correct?.toString() ?? '');
+            final answer = correctIndex != null && correctIndex >= 0 && correctIndex < options.length
+                ? options[correctIndex] : 'Ответ не указан';
+            return Text('Правильный ответ: $answer', style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.w600));
+          }),
+          const SizedBox(height: 12),
+          actionButton('Следующий вопрос', startGame),
+        ],
         if (game['status'] == 'active' && game['canFinish'] == true)
           OutlinedButton(onPressed: busy ? null : () => finishGame(gameId), child: const Text('Завершить викторину')),
       ]);
