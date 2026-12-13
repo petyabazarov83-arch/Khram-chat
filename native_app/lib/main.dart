@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
@@ -632,6 +633,21 @@ class _MessengerState extends State<Messenger> {
     } catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
   }
 
+  Future<void> showMyQr() async {
+    final uid = profile['uid']?.toString() ?? '';
+    if (uid.isEmpty) return snack('UID ещё не загружен');
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Мой QR-код ХРАМа'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        QrImageView(data: uid, version: QrVersions.auto, size: 220, backgroundColor: Colors.white),
+        const SizedBox(height: 10),
+        SelectableText(uid, textAlign: TextAlign.center),
+      ]),
+      actions: [TextButton(onPressed: () { Clipboard.setData(ClipboardData(text: uid)); Navigator.pop(ctx); snack('UID скопирован'); }, child: const Text('Копировать UID')),
+        FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть'))],
+    ));
+  }
+
   Future<void> editProfile() async {
     final name = TextEditingController(text: (profile['username'] ?? profile['name'] ?? '').toString());
     final phone = TextEditingController(text: (profile['phone'] ?? '').toString());
@@ -692,6 +708,8 @@ class _MessengerState extends State<Messenger> {
       subtitle: Text(profile['phone']?.toString().isNotEmpty == true ? profile['phone'].toString() : 'Не указан'),
     )),
     const SizedBox(height: 12),
+    FilledButton.icon(onPressed: showMyQr, icon: const Icon(Icons.qr_code_2), label: const Text('Показать мой QR-код')),
+    const SizedBox(height: 8),
     FilledButton.icon(onPressed: editProfile, icon: const Icon(Icons.edit), label: const Text('Изменить профиль')),
     const SizedBox(height: 8),
     OutlinedButton.icon(onPressed: () {
