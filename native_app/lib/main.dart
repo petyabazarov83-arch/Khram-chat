@@ -437,10 +437,12 @@ class _MessengerState extends State<Messenger> {
       final directory = await getTemporaryDirectory();
       final path = directory.path + '/khram-voice-' + DateTime.now().microsecondsSinceEpoch.toString() + '.m4a';
       await voiceRecorder!.start(
-        const audio_record.RecordConfig(
+        audio_record.RecordConfig(
           encoder: audio_record.AudioEncoder.aacLc,
           bitRate: 64000,
-          sampleRate: 24000,
+          // Windows Media Foundation AAC accepts 44.1/48 kHz input.
+          // 24 kHz is rejected with MF_E_INVALIDMEDIATYPE.
+          sampleRate: desktopPlatform ? 44100 : 24000,
         ),
         path: path,
       );
@@ -754,18 +756,32 @@ class _MessengerState extends State<Messenger> {
     else { socket?.emit('livekit-call-decline', {'callId': id}); if (mounted) setState(() { callId = null; caller = null; }); }
   }
   Future<void> joinCall(String id) async {
+    Room? room;
+    var stage = 'получение токена звонка';
     try {
       final data = await Api.post('/api/livekit/token', {'callId': id}, auth: true);
-      final room = Room();
-      await room.connect(data['url'].toString(), data['token'].toString());
+      final url = data['url']?.toString() ?? '';
+      final token = data['token']?.toString() ?? '';
+      if (url.isEmpty || token.isEmpty) {
+        throw Exception('Сервер не вернул адрес комнаты или токен.');
+      }
+      stage = 'подключение к комнате LiveKit';
+      room = Room();
+      await room.connect(url, token);
+      stage = 'включение микрофона Windows';
       await room.localParticipant?.setMicrophoneEnabled(true);
+      stage = 'включение камеры Windows';
       await room.localParticipant?.setCameraEnabled(true);
       if (!mounted) { await room.disconnect(); return; }
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(room: room, title: caller ?? 'Звонок')));
+      stage = 'открытие окна звонка';
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(room: room!, title: caller ?? 'Звонок')));
       await room.disconnect();
       socket?.emit('livekit-call-end', {'callId': id});
       if (mounted) setState(() { callId = null; caller = null; });
-    } catch (e) { snack('Ошибка звонка: ' + e.toString()); }
+    } catch (e) {
+      try { await room?.disconnect(); } catch (_) {}
+      snack('Ошибка звонка (' + stage + '): ' + e.toString().replaceFirst('Exception: ', ''));
+    }
   }
   Future<void> logout() async {
     await Api.clear();
