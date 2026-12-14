@@ -155,7 +155,7 @@ jobs:
           changed = []
           for path in gradle_files:
               source = path.read_text()
-              updated, count = pattern.subn(r'\\g<1>36', source)
+              updated, count = pattern.subn(r'\g<1>36', source)
               if count:
                   path.write_text(updated)
                   changed.append((str(path), count))
