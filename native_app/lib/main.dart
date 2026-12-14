@@ -433,7 +433,8 @@ class _MessengerState extends State<Messenger> {
         final bytes = await File(path).readAsBytes();
         if (bytes.isEmpty) throw Exception('Запись получилась пустой.');
         snack('Отправляем голосовое сообщение…');
-        final uploaded = await Api.uploadFile('voice-message.m4a', bytes);
+        final voiceFileName = path.toLowerCase().endsWith('.wav') ? 'voice-message.wav' : 'voice-message.m4a';
+        final uploaded = await Api.uploadFile(voiceFileName, bytes);
         socket?.emit('chat message', {
           'id': 'audio-' + DateTime.now().microsecondsSinceEpoch.toString(),
           'targetUid': targetUid, 'isGroup': isGroup,
