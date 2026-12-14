@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:io';
+import 'dart:math' as math;
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -323,17 +325,55 @@ class _MessengerState extends State<Messenger> {
   Timer? voiceTimer;
   int voiceSeconds = 0;
   String voiceStyle = 'wave';
+  bool soundsEnabled = true;
+  final AudioPlayer messageSoundPlayer = AudioPlayer();
 
   bool get desktopPlatform => defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.macOS;
   @override
   void initState() { super.initState(); connect(); }
   @override
-  void dispose() { voiceTimer?.cancel(); voiceRecorder?.dispose(); socket?.dispose(); input.dispose(); super.dispose(); }
+  void dispose() { voiceTimer?.cancel(); voiceRecorder?.dispose(); messageSoundPlayer.dispose(); socket?.dispose(); input.dispose(); super.dispose(); }
 
   List<Map<String, dynamic>> maps(dynamic value) => value is List
     ? value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
     : <Map<String, dynamic>>[];
+
+  Future<void> playMessageSound({required bool sent}) async {
+    if (!soundsEnabled) return;
+    try {
+      const sampleRate = 22050;
+      const sampleCount = 2205;
+      final data = ByteData(44 + sampleCount * 2);
+      void ascii(int offset, String value) {
+        for (var i = 0; i < value.length; i++) {
+          data.setUint8(offset + i, value.codeUnitAt(i));
+        }
+      }
+      ascii(0, 'RIFF');
+      data.setUint32(4, 36 + sampleCount * 2, Endian.little);
+      ascii(8, 'WAVE');
+      ascii(12, 'fmt ');
+      data.setUint32(16, 16, Endian.little);
+      data.setUint16(20, 1, Endian.little);
+      data.setUint16(22, 1, Endian.little);
+      data.setUint32(24, sampleRate, Endian.little);
+      data.setUint32(28, sampleRate * 2, Endian.little);
+      data.setUint16(32, 2, Endian.little);
+      data.setUint16(34, 16, Endian.little);
+      ascii(36, 'data');
+      data.setUint32(40, sampleCount * 2, Endian.little);
+      final frequency = sent ? 660.0 : 880.0;
+      for (var i = 0; i < sampleCount; i++) {
+        final envelope = math.min(1.0, math.min(i / 180.0, (sampleCount - i) / 280.0));
+        final sample = (math.sin(2 * math.pi * frequency * i / sampleRate) * envelope * 4200).round();
+        data.setInt16(44 + i * 2, sample, Endian.little);
+      }
+      await messageSoundPlayer.play(BytesSource(data.buffer.asUint8List()), volume: 0.22);
+    } catch (_) {
+      // Sound is optional and must never interrupt messaging.
+    }
+  }
 
   // The API returns signed media paths such as /uploads/file.mp4?token=...
   // Resolve them against the production API origin before passing them to
@@ -358,6 +398,7 @@ class _MessengerState extends State<Messenger> {
         final prefs = await Api.get('/api/preferences', auth: true);
         final value = (prefs['preferences'] as Map?)?['voiceStyle']?.toString();
         if (value == 'wave' || value == 'bars' || value == 'dots') voiceStyle = value!;
+        soundsEnabled = (prefs['preferences'] as Map?)?['soundsEnabled'] != false;
       } catch (_) {}
     } catch (e) { if (mounted) setState(() { loading = false; error = e.toString(); }); return; }
     final s = io.io(apiBase, <String, dynamic>{
@@ -429,6 +470,7 @@ class _MessengerState extends State<Messenger> {
       if (!mounted || d is! Map) return;
       final m = Map<String, dynamic>.from(d);
       final isIncoming = m['senderUid'] != profile['uid'];
+      if (isIncoming) playMessageSound(sent: false);
       if (isIncoming && m['id'] != null && m['senderUid'] != null) {
         s.emit('message-delivered', {'msgId': m['id'], 'targetUid': m['senderUid']});
         if (active != null && active!['isGroup'] != true && active!['id'] == m['senderUid']) {
@@ -632,6 +674,7 @@ class _MessengerState extends State<Messenger> {
       'type': 'text', 'content': text,
     });
     input.clear();
+    playMessageSound(sent: true);
   }
   void addAndOpenContact(Map<String, dynamic> user) {
     final uid = user['uid']?.toString() ?? '';
@@ -1371,16 +1414,34 @@ class _MessengerState extends State<Messenger> {
   Future<void> saveVoiceStyle(String value) async {
     setState(() => voiceStyle = value);
     try {
-      await Api.put('/api/preferences', {'voiceStyle': value}, auth: true);
+      await Api.put('/api/preferences', {'voiceStyle': value, 'soundsEnabled': soundsEnabled}, auth: true);
       snack('Внешний вид голосовых сообщений сохранён');
     } catch (e) {
       snack('Не удалось сохранить настройку: ${e.toString().replaceFirst('Exception: ', '')}');
     }
   }
 
+  Future<void> saveSoundsEnabled(bool value) async {
+    setState(() => soundsEnabled = value);
+    try {
+      await Api.put('/api/preferences', {'voiceStyle': voiceStyle, 'soundsEnabled': value}, auth: true);
+      snack(value ? 'Звуки сообщений включены' : 'Звуки сообщений выключены');
+    } catch (e) {
+      setState(() => soundsEnabled = !value);
+      snack('Не удалось сохранить настройку звуков: ${e.toString().replaceFirst('Exception: ', '')}');
+    }
+  }
+
   Widget settingsPage() => ListView(padding: const EdgeInsets.all(24), children: [
     const Text('Настройки приложения', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
     const SizedBox(height: 16),
+    Card(child: SwitchListTile(
+      secondary: const Icon(Icons.volume_up_outlined, color: Colors.amber),
+      title: const Text('Звуки сообщений'),
+      subtitle: const Text('Короткий звук при отправке и получении сообщения'),
+      value: soundsEnabled,
+      onChanged: saveSoundsEnabled,
+    )),
     Card(child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
