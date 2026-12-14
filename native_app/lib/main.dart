@@ -828,8 +828,10 @@ class _MessengerState extends State<Messenger> {
       await connectedRoom.connect(url, token);
       stage = 'включение микрофона';
       await connectedRoom.localParticipant?.setMicrophoneEnabled(true);
-      stage = 'включение камеры';
-      await connectedRoom.localParticipant?.setCameraEnabled(true);
+      if (!Platform.isAndroid) {
+        stage = 'включение камеры';
+        await connectedRoom.localParticipant?.setCameraEnabled(true);
+      }
       if (!mounted) {
         await room.disconnect();
         socket?.emit('livekit-group-call-leave', {'groupId': groupId});
@@ -876,8 +878,10 @@ class _MessengerState extends State<Messenger> {
       await room.connect(url, token);
       stage = 'включение микрофона Windows';
       await room.localParticipant?.setMicrophoneEnabled(true);
-      stage = 'включение камеры Windows';
-      await room.localParticipant?.setCameraEnabled(true);
+      if (!Platform.isAndroid) {
+        stage = 'включение камеры';
+        await room.localParticipant?.setCameraEnabled(true);
+      }
       if (!mounted) { await room.disconnect(); return; }
       stage = 'открытие окна звонка';
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(room: room!, title: caller ?? 'Звонок')));
@@ -1633,7 +1637,7 @@ class CallPage extends StatefulWidget {
   State<CallPage> createState() => _CallPageState();
 }
 class _CallPageState extends State<CallPage> {
-  bool mic = true, camera = true, screenSharing = false;
+  bool mic = true, camera = !Platform.isAndroid, screenSharing = false;
 
   @override
   void initState() {
@@ -1788,7 +1792,7 @@ class _CallPageState extends State<CallPage> {
         runSpacing: 10,
         children: [
           IconButton.filled(onPressed: () async { mic = !mic; await widget.room.localParticipant?.setMicrophoneEnabled(mic); if (mounted) setState(() {}); }, icon: Icon(mic ? Icons.mic : Icons.mic_off), tooltip: mic ? 'Выключить микрофон' : 'Включить микрофон'),
-          IconButton.filled(onPressed: () async { camera = !camera; await widget.room.localParticipant?.setCameraEnabled(camera); if (mounted) setState(() {}); }, icon: Icon(camera ? Icons.videocam : Icons.videocam_off), tooltip: camera ? 'Выключить камеру' : 'Включить камеру'),
+          IconButton.filled(onPressed: () async { camera = !camera; await widget.room.localParticipant?.setCameraEnabled(camera); if (mounted) setState(() {}); }, icon: Icon(camera ? Icons.videocam : Icons.videocam_off), tooltip: camera ? 'Выключить камеру' : 'Включить камеру (на Android запускается вручную)'),
           IconButton.filledTonal(
             onPressed: _toggleScreenShare,
             icon: Icon(screenSharing ? Icons.stop_screen_share : Icons.screen_share),
