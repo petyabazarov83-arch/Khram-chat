@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'main.dart' show Api, apiBase;
 import 'package:http/http.dart' as http;
 import 'package:file_picker/file_picker.dart';
