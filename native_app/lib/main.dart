@@ -1140,9 +1140,16 @@ class _MessengerState extends State<Messenger> {
             final helperResult = await Api.get('/api/owner/helpers', auth: true);
             helpers = (helperResult['helpers'] as List? ?? const []).whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e)).toList();
-            final banResult = await Api.get('/api/owner/bans', auth: true);
-            bans = (banResult['bans'] as List? ?? const []).whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e)).toList();
+            // Ban management is an optional newer server feature. Older production
+            // deployments may not have this route yet; don't let that hide reports.
+            try {
+              final banResult = await Api.get('/api/owner/bans', auth: true);
+              bans = (banResult['bans'] as List? ?? const []).whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e)).toList();
+            } catch (e) {
+              bans = [];
+              panelError = 'Жалобы и помощники загружены, но список блокировок пока недоступен на сервере: $e';
+            }
           }
         } catch (e) { panelError = e.toString().replaceFirst('Exception: ', ''); }
         refresh(() => loadingPanel = false);
