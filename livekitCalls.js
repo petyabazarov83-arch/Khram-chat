@@ -4,6 +4,7 @@ const { AccessToken } = require('livekit-server-sdk');
 function registerLiveKitCalls({ app, io, auth, chatStore }) {
   const calls = new Map();
   const requestWindows = new Map();
+  const groupCalls = new Map();
 
   function configReady() {
     return Boolean(
@@ -44,6 +45,109 @@ function registerLiveKitCalls({ app, io, auth, chatStore }) {
       enabled: configReady(),
       url: configReady() ? process.env.LIVEKIT_URL : ''
     });
+  });
+
+  async function isGroupMember(groupId, uid) {
+    if (!auth.pool) return false;
+    const result = await auth.pool.query(
+      'SELECT 1 FROM group_members WHERE group_id=$1 AND user_uid=$2',
+      [groupId, uid]
+    );
+    return result.rowCount > 0;
+  }
+
+  async function notifyGroupMembers(groupId, eventName, payload, excludeUid = null) {
+    if (!auth.pool) return;
+    const result = await auth.pool.query(
+      'SELECT user_uid FROM group_members WHERE group_id=$1',
+      [groupId]
+    );
+    for (const row of result.rows) {
+      const uid = String(row.user_uid || '');
+      if (!uid || uid === excludeUid) continue;
+      io.to(uid).emit(eventName, payload);
+    }
+  }
+
+  async function makeGroupToken(uid, call) {
+    const accessToken = new AccessToken(
+      process.env.LIVEKIT_API_KEY,
+      process.env.LIVEKIT_API_SECRET,
+      { identity: uid, ttl: '1h' }
+    );
+    accessToken.addGrant({
+      roomJoin: true,
+      room: call.roomName,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: false
+    });
+    return accessToken.toJwt();
+  }
+
+  app.post('/api/livekit/group-calls', auth.httpAuth, async (req, res) => {
+    if (!configReady()) return res.status(503).json({ error: 'Групповые звонки через сервер пока не настроены.' });
+    if (!auth.pool) return res.status(503).json({ error: 'Хранилище групп временно недоступно.' });
+    if (!allowRequest(req.authUser.uid)) return res.status(429).json({ error: 'Слишком много попыток. Подождите минуту.' });
+
+    const groupId = String(req.body && req.body.groupId || '').trim();
+    if (!groupId || groupId.length > 180) return res.status(400).json({ error: 'Некорректная группа.' });
+
+    try {
+      if (!(await isGroupMember(groupId, req.authUser.uid))) {
+        return res.status(403).json({ error: 'Нет доступа к групповому звонку.' });
+      }
+      let call = groupCalls.get(groupId);
+      const isNewCall = !call;
+      if (!call) {
+        call = {
+          callId: crypto.randomUUID(),
+          roomName: 'khram-group-' + crypto.randomUUID(),
+          groupId,
+          startedBy: req.authUser.uid,
+          participants: new Set()
+        };
+        groupCalls.set(groupId, call);
+      }
+      const token = await makeGroupToken(req.authUser.uid, call);
+      call.participants.add(req.authUser.uid);
+      if (isNewCall) {
+        // Notify each member's private socket room. Do not rely only on
+        // Socket.IO group-room membership for incoming call invitations.
+        await notifyGroupMembers(groupId, 'livekit-group-call-started', {
+          groupId, callId: call.callId, fromUid: req.authUser.uid,
+          fromName: req.authUser.username
+        }, req.authUser.uid);
+      }
+      res.set('Cache-Control', 'no-store');
+      res.status(isNewCall ? 201 : 200).json({
+        callId: call.callId, groupId, url: process.env.LIVEKIT_URL, token
+      });
+    } catch (error) {
+      console.warn('Не удалось начать групповой LiveKit-звонок:', error.message);
+      res.status(500).json({ error: 'Не удалось подготовить групповой звонок.' });
+    }
+  });
+
+  app.post('/api/livekit/group-token', auth.httpAuth, async (req, res) => {
+    if (!configReady()) return res.status(503).json({ error: 'Групповые звонки через сервер пока не настроены.' });
+    const groupId = String(req.body && req.body.groupId || '').trim();
+    const callId = String(req.body && req.body.callId || '').trim();
+    if (!groupId || !callId || groupId.length > 180) return res.status(400).json({ error: 'Некорректный групповой звонок.' });
+    try {
+      if (!(await isGroupMember(groupId, req.authUser.uid))) {
+        return res.status(403).json({ error: 'Нет доступа к этой группе.' });
+      }
+      const call = groupCalls.get(groupId);
+      if (!call || call.callId !== callId) return res.status(409).json({ error: 'Групповой звонок уже завершён.' });
+      const token = await makeGroupToken(req.authUser.uid, call);
+      call.participants.add(req.authUser.uid);
+      res.set('Cache-Control', 'no-store');
+      res.json({ callId, groupId, url: process.env.LIVEKIT_URL, token });
+    } catch (error) {
+      console.warn('Не удалось выдать токен группового LiveKit-звонка:', error.message);
+      res.status(500).json({ error: 'Не удалось подключиться к групповому звонку.' });
+    }
   });
 
   app.post('/api/livekit/calls', auth.httpAuth, async (req, res) => {
@@ -138,6 +242,20 @@ function registerLiveKitCalls({ app, io, auth, chatStore }) {
   });
 
   io.on('connection', socket => {
+    socket.on('livekit-group-call-leave', data => {
+      if (!socket.authUser || !data || typeof data.groupId !== 'string') return;
+      const groupId = data.groupId;
+      const call = groupCalls.get(groupId);
+      if (!call || !call.participants.delete(socket.authUser.uid)) return;
+      socket.to(groupId).emit('livekit-group-call-peer-left', {
+        groupId, callId: call.callId, uid: socket.authUser.uid
+      });
+      if (call.participants.size === 0) {
+        groupCalls.delete(groupId);
+        io.to(groupId).emit('livekit-group-call-ended', { groupId, callId: call.callId });
+      }
+    });
+
     socket.on('livekit-call-accept', data => {
       if (!socket.authUser || !data || typeof data.callId !== 'string') return;
       const call = calls.get(data.callId);
@@ -164,6 +282,20 @@ function registerLiveKitCalls({ app, io, auth, chatStore }) {
       clearTimeout(call.timer);
       calls.delete(data.callId);
       io.to(otherUid).emit('livekit-call-ended', { callId: data.callId, reason: 'ended' });
+    });
+
+    socket.on('disconnect', () => {
+      if (!socket.authUser) return;
+      for (const [groupId, call] of groupCalls) {
+        if (!call.participants.delete(socket.authUser.uid)) continue;
+        socket.to(groupId).emit('livekit-group-call-peer-left', {
+          groupId, callId: call.callId, uid: socket.authUser.uid
+        });
+        if (call.participants.size === 0) {
+          groupCalls.delete(groupId);
+          io.to(groupId).emit('livekit-group-call-ended', { groupId, callId: call.callId });
+        }
+      }
     });
   });
 }
