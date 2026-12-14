@@ -44,7 +44,52 @@ jobs:
           if count == 0 and not re.search(r'compileSdk\s*=\s*36|compileSdkVersion\s+36|compileSdk\s+36', source):
               raise SystemExit('Could not safely set compileSdk to 36; inspect generated Gradle file')
           path.write_text(updated)
-          print(f'Configured Android compile SDK 36 in {path}; replacements={count}')
+
+          # Flutter plugins are separate Android Gradle modules. Configure their
+          # Android extension too; changing only :app leaves plugins such as
+          # file_picker on an older compileSdk.
+          root_candidates = [Path('android/build.gradle.kts'), Path('android/build.gradle')]
+          root_gradle = next((p for p in root_candidates if p.exists()), None)
+          if root_gradle is None:
+              raise SystemExit('Android root Gradle file was not generated')
+          root_source = root_gradle.read_text()
+          marker = 'KHRAM_ALL_ANDROID_MODULES_COMPILE_SDK_36'
+          if marker not in root_source:
+              if root_gradle.suffix == '.kts':
+                  root_source += f"""
+          
+          // {marker}: apply compileSdk 36 to app and every Android plugin module.
+          subprojects {{
+              listOf("com.android.application", "com.android.library").forEach {{ pluginId ->
+                  plugins.withId(pluginId) {{
+                      val androidExtension = extensions.findByName("android")
+                          ?: throw GradleException("Android extension missing in $name")
+                      val setter = androidExtension.javaClass.methods.firstOrNull {{
+                          it.name == "setCompileSdk" &&
+                          it.parameterCount == 1 &&
+                          (it.parameterTypes[0] == Int::class.javaPrimitiveType ||
+                           it.parameterTypes[0] == Int::class.javaObjectType)
+                      }} ?: throw GradleException("compileSdk setter missing in $name")
+                      setter.invoke(androidExtension, 36)
+                  }}
+              }}
+          }}
+          """
+              else:
+                  root_source += f"""
+          
+          // {marker}: apply compileSdk 36 to app and every Android plugin module.
+          subprojects {{
+              plugins.withId('com.android.application') {{
+                  android {{ compileSdkVersion 36 }}
+              }}
+              plugins.withId('com.android.library') {{
+                  android {{ compileSdkVersion 36 }}
+              }}
+          }}
+          """
+              root_gradle.write_text(root_source)
+          print(f'Configured app compile SDK 36 in {path}; plugin modules in {root_gradle}; replacements={count}')
           PY
       - name: Fix missing AndroidX Camera dependency
         run: |
