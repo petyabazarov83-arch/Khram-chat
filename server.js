@@ -127,7 +127,8 @@ const io = new Server(server, {
 const users = new Map();
 const { createChatStore } = require('./chatStore');
 const auth = createAuth({ app, io });
-const stickerUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 512 * 1024 } });
+const STICKER_MAX_SIZE = 39 * 1024 * 1024; // 39 МБ на один личный стикер
+const stickerUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: STICKER_MAX_SIZE } });
 app.get('/api/stickers', auth.httpAuth, async (req, res) => {
   try {
     const result = await auth.pool.query('SELECT id,name,mime_type,created_at FROM user_stickers WHERE owner_uid=$1 ORDER BY created_at DESC LIMIT 100', [req.authUser.uid]);
@@ -137,7 +138,7 @@ app.get('/api/stickers', auth.httpAuth, async (req, res) => {
 });
 app.post('/api/stickers', auth.httpAuth, (req, res) => {
   stickerUpload.single('image')(req, res, async error => {
-    if (error) return res.status(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: 'Изображение должно быть не больше 512 КБ.' });
+    if (error) return res.status(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: 'Изображение должно быть не больше 39 МБ.' });
     try {
       if (!req.file || !req.file.buffer) return res.status(400).json({ error: 'Выбери изображение.' });
       const name = String(req.body.name || 'Мой стикер').trim().slice(0, 40) || 'Мой стикер';
