@@ -40,7 +40,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage: storage,
-  limits: { fileSize: 50 * 1024 * 1024 } // Лимит 50 МБ для стабильной загрузки с мобильных устройств
+  limits: { fileSize: 200 * 1024 * 1024 } // Лимит 200 МБ для отправки крупных файлов
 });
 
 app.use(express.json({ limit: '2mb' }));
@@ -96,7 +96,7 @@ app.post('/upload', (req, res) => auth.httpAuth(req, res, () => {
       const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
       return res.status(status).json({
         error: error.code === 'LIMIT_FILE_SIZE'
-          ? 'Файл слишком большой. Максимальный размер — 50 МБ.'
+          ? 'Файл слишком большой. Максимальный размер — 200 МБ.'
           : 'Не удалось принять файл.'
       });
     }
