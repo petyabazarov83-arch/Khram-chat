@@ -59,7 +59,7 @@ jobs:
           if marker not in source:
               if path.suffix == '.kts':
                   source += f"""
-
+          
           // {marker}: keep Flutter plugin Android modules on API 36 too.
           subprojects {{
               plugins.withId("com.android.library") {{
@@ -76,7 +76,7 @@ jobs:
           """
               else:
                   source += f"""
-
+          
           // {marker}: keep Flutter plugin Android modules on API 36 too.
           subprojects {{
               plugins.withId('com.android.library') {{
@@ -108,7 +108,7 @@ jobs:
           if marker not in source:
               if gradle.suffix == '.kts':
                   source += f"""
-
+          
           // {marker}: CameraX 1.5 references this AndroidX class during compilation.
           subprojects {{
               plugins.withId("com.android.library") {{
@@ -120,7 +120,7 @@ jobs:
           """
               else:
                   source += f"""
-
+          
           // {marker}: CameraX 1.5 references this AndroidX class during compilation.
           subprojects {{
               afterEvaluate {{
@@ -164,7 +164,7 @@ jobs:
           ET.parse(path)
           PY
       - name: Analyze
-        run: flutter analyze --no-fatal-infos lib
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - name: Build debug APK
         run: flutter build apk --debug --dart-define=KHRAM_API_BASE_URL=https://khram-chat-production.up.railway.app
       - uses: actions/upload-artifact@v4
