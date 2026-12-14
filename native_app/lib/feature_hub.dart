@@ -304,6 +304,24 @@ class _KhramPersonalRoomPageState extends State<KhramPersonalRoomPage> {
     } catch (e) { if (mounted) setState(() { error = e.toString().replaceFirst('Exception: ', ''); loading = false; }); }
   }
 
+  Future<void> copyPublicRoomLink() async {
+    try {
+      final me = await Api.get('/api/auth/me', auth: true);
+      final user = me['user'] as Map?;
+      final uid = user?['uid']?.toString() ?? '';
+      if (uid.isEmpty) throw Exception('Не удалось получить UID аккаунта.');
+      final link = '$apiBase/room.html?uid=${Uri.encodeQueryComponent(uid)}';
+      await Clipboard.setData(ClipboardData(text: link));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ссылка на комнату скопирована')),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
+  }
+
   Future<void> save() async {
     setState(() => saving = true);
     try {
@@ -363,6 +381,12 @@ class _KhramPersonalRoomPageState extends State<KhramPersonalRoomPage> {
         ]))),
         const SizedBox(height: 12),
         FilledButton.icon(onPressed: saving ? null : save, icon: const Icon(Icons.save), label: Text(saving ? 'Сохраняем…' : 'Сохранить комнату')),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: visibility == 'public' ? copyPublicRoomLink : null,
+          icon: const Icon(Icons.link),
+          label: const Text('Скопировать публичную ссылку'),
+        ),
       ]),
   );
 }
