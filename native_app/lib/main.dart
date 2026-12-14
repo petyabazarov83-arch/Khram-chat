@@ -835,7 +835,7 @@ class _MessengerState extends State<Messenger> {
             FilledButton(onPressed: () {
               Navigator.pop(ctx);
               addGroupMembers(groupId);
-            }, child: const Text('Добавить по UID')),
+            }, child: const Text('Добавить из контактов')),
         ],
       ));
     } catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
