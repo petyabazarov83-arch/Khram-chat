@@ -458,14 +458,20 @@ class _MessengerState extends State<Messenger> {
         return;
       }
       final directory = await getTemporaryDirectory();
-      final path = directory.path + '/khram-voice-' + DateTime.now().microsecondsSinceEpoch.toString() + '.m4a';
+      // Windows Media Foundation is more reliable with an uncompressed WAV
+      // recording path. Keep AAC/M4A on mobile so Android uploads stay compact.
+      final windowsRecording = Platform.isWindows;
+      final extension = windowsRecording ? 'wav' : 'm4a';
+      final path = directory.path + '/khram-voice-' +
+          DateTime.now().microsecondsSinceEpoch.toString() + '.$extension';
       await voiceRecorder!.start(
         audio_record.RecordConfig(
-          encoder: audio_record.AudioEncoder.aacLc,
-          bitRate: 64000,
-          // Windows Media Foundation AAC accepts 44.1/48 kHz input.
-          // 24 kHz is rejected with MF_E_INVALIDMEDIATYPE.
-          sampleRate: desktopPlatform ? 44100 : 24000,
+          encoder: windowsRecording
+              ? audio_record.AudioEncoder.wav
+              : audio_record.AudioEncoder.aacLc,
+          bitRate: windowsRecording ? 128000 : 64000,
+          sampleRate: windowsRecording ? 44100 : (desktopPlatform ? 44100 : 24000),
+          numChannels: 1,
         ),
         path: path,
       );
