@@ -558,6 +558,75 @@ app.patch('/api/owner/reports/:id', auth.httpAuth, requireReportStaff, async (re
   }
 });
 
+app.get('/api/owner/bans', auth.httpAuth, requireOwner, async (req, res) => {
+  try {
+    const result = await auth.pool.query(
+      "SELECT b.user_uid,b.reason,b.expires_at,b.created_at,u.username FROM user_account_bans b JOIN users u ON u.uid=b.user_uid WHERE b.expires_at IS NULL OR b.expires_at>NOW() ORDER BY b.created_at DESC"
+    );
+    res.json({ bans: result.rows });
+  } catch (error) {
+    console.error('Не удалось загрузить блокировки аккаунтов:', error.message);
+    res.status(500).json({ error: 'Не удалось загрузить список блокировок.' });
+  }
+});
+
+app.post('/api/owner/users/:uid/ban', auth.httpAuth, requireOwner, async (req, res) => {
+  const targetUid = String(req.params.uid || '').trim();
+  const reason = String(req.body && req.body.reason || '').trim().slice(0, 500);
+  const durationHours = req.body && req.body.durationHours;
+  if (!targetUid || targetUid === req.authUser.uid) return res.status(400).json({ error: 'Нельзя заблокировать собственный аккаунт.' });
+  let expiresAt = null;
+  if (durationHours !== null && durationHours !== undefined) {
+    const hours = Number(durationHours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 24 * 365) {
+      return res.status(400).json({ error: 'Срок блокировки должен быть от 1 часа до 365 дней или постоянным.' });
+    }
+    expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000);
+  }
+  try {
+    const target = await auth.pool.query("SELECT uid,role,is_active FROM users WHERE uid=$1", [targetUid]);
+    if (!target.rowCount || !target.rows[0].is_active) return res.status(404).json({ error: 'Активный пользователь не найден.' });
+    if (target.rows[0].role === 'owner') return res.status(403).json({ error: 'Нельзя заблокировать аккаунт создателя.' });
+    const result = await auth.pool.query(
+      "INSERT INTO user_account_bans (user_uid,reason,expires_at,created_by,created_at) VALUES ($1,$2,$3,$4,NOW()) ON CONFLICT (user_uid) DO UPDATE SET reason=EXCLUDED.reason,expires_at=EXCLUDED.expires_at,created_by=EXCLUDED.created_by,created_at=NOW() RETURNING user_uid,reason,expires_at",
+      [targetUid, reason, expiresAt, req.authUser.uid]
+    );
+    await auth.pool.query(
+      "INSERT INTO auth_audit (actor_uid,action,target_uid,details) VALUES ($1,'account_banned',$2,$3::jsonb)",
+      [req.authUser.uid, targetUid, JSON.stringify({ reason, expiresAt, permanent: expiresAt === null })]
+    );
+    const sockets = await io.in(targetUid).fetchSockets();
+    for (const connectedSocket of sockets) {
+      connectedSocket.emit('account-banned', { reason, expiresAt });
+      connectedSocket.disconnect(true);
+    }
+    res.json({ banned: true, ban: result.rows[0] });
+  } catch (error) {
+    console.error('Не удалось заблокировать аккаунт:', error.message);
+    res.status(500).json({ error: 'Не удалось заблокировать аккаунт.' });
+  }
+});
+
+app.delete('/api/owner/users/:uid/ban', auth.httpAuth, requireOwner, async (req, res) => {
+  const targetUid = String(req.params.uid || '').trim();
+  if (!targetUid) return res.status(400).json({ error: 'Некорректный UID.' });
+  try {
+    const result = await auth.pool.query(
+      'DELETE FROM user_account_bans WHERE user_uid=$1 RETURNING user_uid',
+      [targetUid]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Действующая блокировка не найдена.' });
+    await auth.pool.query(
+      "INSERT INTO auth_audit (actor_uid,action,target_uid,details) VALUES ($1,'account_unbanned',$2,'{}'::jsonb)",
+      [req.authUser.uid, targetUid]
+    );
+    res.json({ banned: false, targetUid });
+  } catch (error) {
+    console.error('Не удалось снять блокировку аккаунта:', error.message);
+    res.status(500).json({ error: 'Не удалось снять блокировку.' });
+  }
+});
+
 app.post('/api/owner/users/:uid/disable', auth.httpAuth, requireOwner, async (req, res) => {
   const targetUid = String(req.params.uid || '');
   if (!targetUid || targetUid === req.authUser.uid) return res.status(400).json({ error: 'Нельзя отключить собственный аккаунт создателя.' });

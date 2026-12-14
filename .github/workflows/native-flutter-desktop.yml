@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/khram-native-app
+      - feature/native-parity-android-windows-2026-12-14
   pull_request:
     branches: [main]
     paths:

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:io';
+import 'dart:math' as math;
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -323,17 +325,55 @@ class _MessengerState extends State<Messenger> {
   Timer? voiceTimer;
   int voiceSeconds = 0;
   String voiceStyle = 'wave';
+  bool soundsEnabled = true;
+  final AudioPlayer messageSoundPlayer = AudioPlayer();
 
   bool get desktopPlatform => defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.macOS;
   @override
   void initState() { super.initState(); connect(); }
   @override
-  void dispose() { voiceTimer?.cancel(); voiceRecorder?.dispose(); socket?.dispose(); input.dispose(); super.dispose(); }
+  void dispose() { voiceTimer?.cancel(); voiceRecorder?.dispose(); messageSoundPlayer.dispose(); socket?.dispose(); input.dispose(); super.dispose(); }
 
   List<Map<String, dynamic>> maps(dynamic value) => value is List
     ? value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
     : <Map<String, dynamic>>[];
+
+  Future<void> playMessageSound({required bool sent}) async {
+    if (!soundsEnabled) return;
+    try {
+      const sampleRate = 22050;
+      const sampleCount = 2205;
+      final data = ByteData(44 + sampleCount * 2);
+      void ascii(int offset, String value) {
+        for (var i = 0; i < value.length; i++) {
+          data.setUint8(offset + i, value.codeUnitAt(i));
+        }
+      }
+      ascii(0, 'RIFF');
+      data.setUint32(4, 36 + sampleCount * 2, Endian.little);
+      ascii(8, 'WAVE');
+      ascii(12, 'fmt ');
+      data.setUint32(16, 16, Endian.little);
+      data.setUint16(20, 1, Endian.little);
+      data.setUint16(22, 1, Endian.little);
+      data.setUint32(24, sampleRate, Endian.little);
+      data.setUint32(28, sampleRate * 2, Endian.little);
+      data.setUint16(32, 2, Endian.little);
+      data.setUint16(34, 16, Endian.little);
+      ascii(36, 'data');
+      data.setUint32(40, sampleCount * 2, Endian.little);
+      final frequency = sent ? 660.0 : 880.0;
+      for (var i = 0; i < sampleCount; i++) {
+        final envelope = math.min(1.0, math.min(i / 180.0, (sampleCount - i) / 280.0));
+        final sample = (math.sin(2 * math.pi * frequency * i / sampleRate) * envelope * 4200).round();
+        data.setInt16(44 + i * 2, sample, Endian.little);
+      }
+      await messageSoundPlayer.play(BytesSource(data.buffer.asUint8List()), volume: 0.22);
+    } catch (_) {
+      // Sound is optional and must never interrupt messaging.
+    }
+  }
 
   // The API returns signed media paths such as /uploads/file.mp4?token=...
   // Resolve them against the production API origin before passing them to
@@ -358,6 +398,7 @@ class _MessengerState extends State<Messenger> {
         final prefs = await Api.get('/api/preferences', auth: true);
         final value = (prefs['preferences'] as Map?)?['voiceStyle']?.toString();
         if (value == 'wave' || value == 'bars' || value == 'dots') voiceStyle = value!;
+        soundsEnabled = (prefs['preferences'] as Map?)?['soundsEnabled'] != false;
       } catch (_) {}
     } catch (e) { if (mounted) setState(() { loading = false; error = e.toString(); }); return; }
     final s = io.io(apiBase, <String, dynamic>{
@@ -429,6 +470,7 @@ class _MessengerState extends State<Messenger> {
       if (!mounted || d is! Map) return;
       final m = Map<String, dynamic>.from(d);
       final isIncoming = m['senderUid'] != profile['uid'];
+      if (isIncoming) playMessageSound(sent: false);
       if (isIncoming && m['id'] != null && m['senderUid'] != null) {
         s.emit('message-delivered', {'msgId': m['id'], 'targetUid': m['senderUid']});
         if (active != null && active!['isGroup'] != true && active!['id'] == m['senderUid']) {
@@ -632,6 +674,7 @@ class _MessengerState extends State<Messenger> {
       'type': 'text', 'content': text,
     });
     input.clear();
+    playMessageSound(sent: true);
   }
   void addAndOpenContact(Map<String, dynamic> user) {
     final uid = user['uid']?.toString() ?? '';
@@ -694,28 +737,58 @@ class _MessengerState extends State<Messenger> {
     socket?.emit('sync-contacts', [normalized]);
   }
 
+  Future<List<String>?> chooseGroupContacts({String title = 'Выбрать участников'}) async {
+    final available = contacts.where((contact) {
+      final uid = contact['uid']?.toString() ?? '';
+      return uid.isNotEmpty && uid != profile['uid']?.toString();
+    }).toList();
+    if (available.isEmpty) {
+      snack('Сначала добавь людей в контакты через поиск по UID или номеру телефона.');
+      return null;
+    }
+    final selected = <String>{};
+    return showDialog<List<String>>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, refresh) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(width: 420, height: 360, child: ListView(children: [
+          for (final contact in available)
+            CheckboxListTile(
+              value: selected.contains(contact['uid'].toString()),
+              title: Text(contact['name']?.toString() ?? 'Контакт'),
+              subtitle: Text(contact['uid'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+              onChanged: (checked) => refresh(() {
+                final uid = contact['uid'].toString();
+                if (checked == true) { selected.add(uid); } else { selected.remove(uid); }
+              }),
+            ),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, selected.toList()), child: Text('Выбрать (${selected.length})')),
+        ],
+      ),
+    ));
+  }
+
   Future<void> createGroup() async {
     final name = TextEditingController();
-    final members = TextEditingController();
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Создать группу'),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(controller: name, maxLength: 80, decoration: const InputDecoration(labelText: 'Название группы')),
-        TextField(controller: members, maxLines: 3, decoration: const InputDecoration(labelText: 'UID участников через запятую')),
-      ]),
+      content: TextField(controller: name, maxLength: 80, decoration: const InputDecoration(labelText: 'Название группы')),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Создать'))],
     ));
     if (ok == true && name.text.trim().isNotEmpty) {
-      final ids = members.text.split(RegExp(r'[,;\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+      final ids = await chooseGroupContacts(title: 'Добавить друзей в группу');
+      if (!mounted) { name.dispose(); return; }
       final completer = Completer<void>();
       socket?.once('group-created', (_) { if (!completer.isCompleted) completer.complete(); });
       socket?.once('chat-error', (d) { if (!completer.isCompleted) completer.completeError(Exception(d is Map ? d['error'] : 'Не удалось создать группу')); });
-      socket?.emit('create-group', {'name': name.text.trim(), 'members': ids});
+      socket?.emit('create-group', {'name': name.text.trim(), 'members': ids ?? <String>[]});
       try { await completer.future.timeout(const Duration(seconds: 12)); if (mounted) snack('Группа создана'); }
       catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
     }
-    name.dispose(); members.dispose();
+    name.dispose();
   }
 
   Future<void> manageGroup() async {
@@ -762,26 +835,27 @@ class _MessengerState extends State<Messenger> {
             FilledButton(onPressed: () {
               Navigator.pop(ctx);
               addGroupMembers(groupId);
-            }, child: const Text('Добавить по UID')),
+            }, child: const Text('Добавить из контактов')),
         ],
       ));
     } catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
   }
 
   Future<void> addGroupMembers(String groupId) async {
-    final input = TextEditingController();
-    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('Добавить участников'),
-      content: TextField(controller: input, maxLines: 3, decoration: const InputDecoration(labelText: 'UID через запятую')),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Добавить'))],
-    ));
-    if (ok == true) {
-      final ids = input.text.split(RegExp(r'[,;\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
-      socket?.emit('group-add-members', {'groupId': groupId, 'members': ids});
-      snack('Запрос на добавление участников отправлен');
+    final ids = await chooseGroupContacts(title: 'Добавить участников в группу');
+    if (ids == null || ids.isEmpty) return;
+    final completer = Completer<void>();
+    socket?.once('group-updated', (_) { if (!completer.isCompleted) completer.complete(); });
+    socket?.once('group-management-error', (d) {
+      if (!completer.isCompleted) completer.completeError(Exception(d is Map ? d['error'] : 'Не удалось добавить участников'));
+    });
+    socket?.emit('group-add-members', {'groupId': groupId, 'members': ids});
+    try {
+      await completer.future.timeout(const Duration(seconds: 12));
+      if (mounted) snack('Участники добавлены в группу');
+    } catch (e) {
+      if (mounted) snack(e.toString().replaceFirst('Exception: ', ''));
     }
-    input.dispose();
   }
 
   Future<void> startCall() async {
@@ -1051,12 +1125,14 @@ class _MessengerState extends State<Messenger> {
       }
       var reports = <Map<String, dynamic>>[];
       var helpers = <Map<String, dynamic>>[];
+      var bans = <Map<String, dynamic>>[];
       var loadingPanel = true;
       var initialLoadStarted = false;
       String? panelError;
+      String? banWarning;
       final helperUid = TextEditingController();
       Future<void> reload(StateSetter refresh) async {
-        refresh(() { loadingPanel = true; panelError = null; });
+        refresh(() { loadingPanel = true; panelError = null; banWarning = null; });
         try {
           final result = await Api.get('/api/owner/reports', auth: true);
           reports = (result['reports'] as List? ?? const []).whereType<Map>()
@@ -1065,6 +1141,18 @@ class _MessengerState extends State<Messenger> {
             final helperResult = await Api.get('/api/owner/helpers', auth: true);
             helpers = (helperResult['helpers'] as List? ?? const []).whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e)).toList();
+            // Ban management is an optional newer server feature. Older production
+            // deployments may not have this route yet; don't let that hide reports.
+            try {
+              final banResult = await Api.get('/api/owner/bans', auth: true);
+              bans = (banResult['bans'] as List? ?? const []).whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e)).toList();
+            } catch (e) {
+              bans = [];
+              // The production server may not yet expose ban management.
+              // Keep reports/helpers visible and show a non-blocking notice.
+              banWarning = 'Управление блокировками пока недоступно на сервере.';
+            }
           }
         } catch (e) { panelError = e.toString().replaceFirst('Exception: ', ''); }
         refresh(() => loadingPanel = false);
@@ -1081,6 +1169,8 @@ class _MessengerState extends State<Messenger> {
               ? const Center(child: CircularProgressIndicator())
               : panelError != null ? Center(child: Text(panelError!))
               : Column(children: [
+                  if (banWarning != null)
+                    Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(banWarning!, style: const TextStyle(color: Colors.orangeAccent))),
                   Row(children: [
                     Expanded(child: Text('Жалобы: ${reports.length}', style: const TextStyle(fontWeight: FontWeight.bold))),
                     IconButton(onPressed: () => reload(refresh), icon: const Icon(Icons.refresh), tooltip: 'Обновить'),
@@ -1106,11 +1196,49 @@ class _MessengerState extends State<Messenger> {
                                       await reload(refresh);
                                     } catch (e) { refresh(() => panelError = e.toString()); }
                                   }, child: Text(status.value)),
+                                if (access['canManageHelpers'] == true)
+                                  PopupMenuButton<int?>(
+                                    tooltip: 'Блокировка пользователя',
+                                    onSelected: (hours) async {
+                                      try {
+                                        await Api.post('/api/owner/users/${Uri.encodeComponent(report['target_uid'].toString())}/ban',
+                                          {'durationHours': hours, 'reason': 'Решение создателя по жалобе #${report['id']}'}, auth: true);
+                                        await reload(refresh);
+                                        snack(hours == null ? 'Аккаунт заблокирован навсегда' : 'Аккаунт заблокирован на ${hours} ч.');
+                                      } catch (e) { refresh(() => panelError = e.toString()); }
+                                    },
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem<int?>(value: 1, child: Text('Заблокировать на 1 час')),
+                                      PopupMenuItem<int?>(value: 24, child: Text('Заблокировать на 24 часа')),
+                                      PopupMenuItem<int?>(value: 72, child: Text('Заблокировать на 3 дня')),
+                                      PopupMenuItem<int?>(value: 168, child: Text('Заблокировать на 7 дней')),
+                                      PopupMenuItem<int?>(value: 720, child: Text('Заблокировать на 30 дней')),
+                                      PopupMenuItem<int?>(value: null, child: Text('Заблокировать навсегда')),
+                                    ],
+                                    child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.gavel_outlined)),
+                                  ),
                               ]),
                             ],
                           ))),
                       ])),
                   if (access['canManageHelpers'] == true) ...[
+                    const Divider(),
+                    const Align(alignment: Alignment.centerLeft, child: Text('Блокировки аккаунтов', style: TextStyle(fontWeight: FontWeight.bold))),
+                    SizedBox(height: 110, child: bans.isEmpty
+                      ? const Center(child: Text('Активных блокировок нет'))
+                      : ListView(children: [
+                          for (final ban in bans)
+                            ListTile(dense: true,
+                              title: Text(ban['username']?.toString() ?? ban['user_uid'].toString()),
+                              subtitle: Text(ban['expires_at'] == null ? 'Навсегда' : 'До ${ban['expires_at']}'),
+                              trailing: IconButton(icon: const Icon(Icons.lock_open), tooltip: 'Снять блокировку', onPressed: () async {
+                                try {
+                                  await Api.delete('/api/owner/users/${Uri.encodeComponent(ban['user_uid'].toString())}/ban', auth: true);
+                                  await reload(refresh);
+                                } catch (e) { refresh(() => panelError = e.toString()); }
+                              }),
+                            ),
+                        ])),
                     const Divider(),
                     const Align(alignment: Alignment.centerLeft, child: Text('Помощники создателя', style: TextStyle(fontWeight: FontWeight.bold))),
                     Row(children: [
@@ -1340,16 +1468,34 @@ class _MessengerState extends State<Messenger> {
   Future<void> saveVoiceStyle(String value) async {
     setState(() => voiceStyle = value);
     try {
-      await Api.put('/api/preferences', {'voiceStyle': value}, auth: true);
+      await Api.put('/api/preferences', {'voiceStyle': value, 'soundsEnabled': soundsEnabled}, auth: true);
       snack('Внешний вид голосовых сообщений сохранён');
     } catch (e) {
       snack('Не удалось сохранить настройку: ${e.toString().replaceFirst('Exception: ', '')}');
     }
   }
 
+  Future<void> saveSoundsEnabled(bool value) async {
+    setState(() => soundsEnabled = value);
+    try {
+      await Api.put('/api/preferences', {'voiceStyle': voiceStyle, 'soundsEnabled': value}, auth: true);
+      snack(value ? 'Звуки сообщений включены' : 'Звуки сообщений выключены');
+    } catch (e) {
+      setState(() => soundsEnabled = !value);
+      snack('Не удалось сохранить настройку звуков: ${e.toString().replaceFirst('Exception: ', '')}');
+    }
+  }
+
   Widget settingsPage() => ListView(padding: const EdgeInsets.all(24), children: [
     const Text('Настройки приложения', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
     const SizedBox(height: 16),
+    Card(child: SwitchListTile(
+      secondary: const Icon(Icons.volume_up_outlined, color: Colors.amber),
+      title: const Text('Звуки сообщений'),
+      subtitle: const Text('Короткий звук при отправке и получении сообщения'),
+      value: soundsEnabled,
+      onChanged: saveSoundsEnabled,
+    )),
     Card(child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
