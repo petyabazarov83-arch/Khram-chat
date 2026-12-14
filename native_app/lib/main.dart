@@ -1125,6 +1125,7 @@ class _MessengerState extends State<Messenger> {
       }
       var reports = <Map<String, dynamic>>[];
       var helpers = <Map<String, dynamic>>[];
+      var bans = <Map<String, dynamic>>[];
       var loadingPanel = true;
       var initialLoadStarted = false;
       String? panelError;
@@ -1138,6 +1139,9 @@ class _MessengerState extends State<Messenger> {
           if (access['canManageHelpers'] == true) {
             final helperResult = await Api.get('/api/owner/helpers', auth: true);
             helpers = (helperResult['helpers'] as List? ?? const []).whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e)).toList();
+            final banResult = await Api.get('/api/owner/bans', auth: true);
+            bans = (banResult['bans'] as List? ?? const []).whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e)).toList();
           }
         } catch (e) { panelError = e.toString().replaceFirst('Exception: ', ''); }
@@ -1180,11 +1184,46 @@ class _MessengerState extends State<Messenger> {
                                       await reload(refresh);
                                     } catch (e) { refresh(() => panelError = e.toString()); }
                                   }, child: Text(status.value)),
+                                if (access['canManageHelpers'] == true)
+                                  PopupMenuButton<int?>(
+                                    tooltip: 'Блокировка пользователя',
+                                    onSelected: (hours) async {
+                                      try {
+                                        await Api.post('/api/owner/users/${Uri.encodeComponent(report['target_uid'].toString())}/ban',
+                                          {'durationHours': hours, 'reason': 'Решение создателя по жалобе #${report['id']}'}, auth: true);
+                                        await reload(refresh);
+                                        snack(hours == null ? 'Аккаунт заблокирован навсегда' : 'Аккаунт заблокирован на ${hours} ч.');
+                                      } catch (e) { refresh(() => panelError = e.toString()); }
+                                    },
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem<int?>(value: 72, child: Text('Заблокировать на 3 дня')),
+                                      PopupMenuItem<int?>(value: 168, child: Text('Заблокировать на 7 дней')),
+                                      PopupMenuItem<int?>(value: null, child: Text('Заблокировать навсегда')),
+                                    ],
+                                    child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.gavel_outlined)),
+                                  ),
                               ]),
                             ],
                           ))),
                       ])),
                   if (access['canManageHelpers'] == true) ...[
+                    const Divider(),
+                    const Align(alignment: Alignment.centerLeft, child: Text('Блокировки аккаунтов', style: TextStyle(fontWeight: FontWeight.bold))),
+                    SizedBox(height: 110, child: bans.isEmpty
+                      ? const Center(child: Text('Активных блокировок нет'))
+                      : ListView(children: [
+                          for (final ban in bans)
+                            ListTile(dense: true,
+                              title: Text(ban['username']?.toString() ?? ban['user_uid'].toString()),
+                              subtitle: Text(ban['expires_at'] == null ? 'Навсегда' : 'До ${ban['expires_at']}'),
+                              trailing: IconButton(icon: const Icon(Icons.lock_open), tooltip: 'Снять блокировку', onPressed: () async {
+                                try {
+                                  await Api.delete('/api/owner/users/${Uri.encodeComponent(ban['user_uid'].toString())}/ban', auth: true);
+                                  await reload(refresh);
+                                } catch (e) { refresh(() => panelError = e.toString()); }
+                              }),
+                            ),
+                        ])),
                     const Divider(),
                     const Align(alignment: Alignment.centerLeft, child: Text('Помощники создателя', style: TextStyle(fontWeight: FontWeight.bold))),
                     Row(children: [
