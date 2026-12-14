@@ -310,6 +310,7 @@ class _MessengerState extends State<Messenger> {
   io.Socket? socket;
   Map<String, dynamic> profile = {};
   List<Map<String, dynamic>> contacts = [], groups = [], messages = [];
+  Set<String> onlineUids = <String>{};
   Map<String, int> unread = {};
   Map<String, dynamic>? active;
   final input = TextEditingController();
@@ -366,6 +367,11 @@ class _MessengerState extends State<Messenger> {
     s.onConnect((_) { s.emit('register'); if (mounted) setState(() { loading = false; error = null; }); });
     s.onConnectError((e) { if (mounted) setState(() { loading = false; error = 'Нет соединения: ' + e.toString(); }); });
     s.on('my-contacts', (d) { if (mounted) setState(() => contacts = maps(d)); });
+    s.on('online-users-list', (d) {
+      if (!mounted || d is! List) return;
+      final next = d.map((uid) => uid.toString()).where((uid) => uid.isNotEmpty).toSet();
+      setState(() => onlineUids = next);
+    });
     s.on('my-groups', (d) { if (mounted) setState(() => groups = maps(d)); });
     s.on('group-created', (d) {
       if (mounted && d is Map) setState(() {
@@ -627,6 +633,15 @@ class _MessengerState extends State<Messenger> {
     });
     input.clear();
   }
+  void addAndOpenContact(Map<String, dynamic> user) {
+    final uid = user['uid']?.toString() ?? '';
+    if (uid.isEmpty) { snack('Сервер не вернул UID пользователя.'); return; }
+    // Persist the contact on the server; the my-contacts event refreshes the list.
+    socket?.emit('save-contacts', [uid]);
+    open({'id': uid, 'name': user['name']?.toString() ?? 'Контакт', 'isGroup': false});
+    if (mounted) setState(() => selectedTab = 0);
+  }
+
   Future<void> findUid() async {
     if (!mounted) return;
     final query = await showDialog<Map<String, dynamic>>(
@@ -644,7 +659,7 @@ class _MessengerState extends State<Messenger> {
           return;
         }
         final user = Map<String, dynamic>.from(d['user'] as Map);
-        open({'id': user['uid'], 'name': user['name'], 'isGroup': false});
+        addAndOpenContact(user);
       });
       socket?.once('uid-search-error', (d) {
         if (mounted) snack(d is Map ? d['error'].toString() : 'Ошибка поиска');
@@ -653,11 +668,16 @@ class _MessengerState extends State<Messenger> {
       return;
     }
 
-    final normalized = value.replaceAll(RegExp(r'[\\s()-]'), '');
-    if (!RegExp(r'^\\+[1-9]\\d{7,14}$').hasMatch(normalized)) {
-      snack('Укажи номер в международном формате, например +79990000000');
+    // Accept common input styles: +7 (999) 000-00-00, 8 999..., 999...
+    // Keep only digits, then mirror the server's Russian national-number rules.
+    var digits = value.replaceAll(RegExp(r'\\D'), '');
+    if (digits.length == 11 && digits.startsWith('8')) digits = '7' + digits.substring(1);
+    if (digits.length == 10) digits = '7' + digits;
+    if (digits.length < 8 || digits.length > 15 || digits.startsWith('0')) {
+      snack('Проверь номер: нужен код страны и номер, например +79990000000');
       return;
     }
+    final normalized = '+' + digits;
     socket?.once('contacts-synced', (d) {
       if (!mounted) return;
       final found = maps(d);
@@ -666,7 +686,7 @@ class _MessengerState extends State<Messenger> {
         return;
       }
       final user = found.first;
-      open({'id': user['uid'], 'name': user['name'], 'isGroup': false});
+      addAndOpenContact(user);
     });
     socket?.once('phone-search-error', (d) {
       if (mounted) snack(d is Map ? d['error'].toString() : 'Ошибка поиска');
@@ -1398,10 +1418,22 @@ class _MessengerState extends State<Messenger> {
             itemCount: all.length, separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
             itemBuilder: (ctx, i) {
               final c = all[i]; final id = c['id'].toString();
+              final isGroup = c['isGroup'] == true;
+              final isOnline = !isGroup && onlineUids.contains(id);
               return ListTile(
-                leading: CircleAvatar(child: Icon(c['isGroup'] == true ? Icons.groups : Icons.person)),
+                leading: Stack(clipBehavior: Clip.none, children: [
+                  CircleAvatar(child: Icon(isGroup ? Icons.groups : Icons.person)),
+                  if (!isGroup) Positioned(right: -1, bottom: -1, child: Container(
+                    width: 12, height: 12,
+                    decoration: BoxDecoration(
+                      color: isOnline ? Colors.greenAccent : Colors.grey,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: const Color(0xFF0B0E14), width: 2),
+                    ),
+                  )),
+                ]),
                 title: Text(c['name']?.toString() ?? 'Контакт'),
-                subtitle: Text(c['isGroup'] == true ? 'Группа' : id, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(isGroup ? 'Группа' : (isOnline ? 'В сети · $id' : 'Не в сети · $id'), maxLines: 1, overflow: TextOverflow.ellipsis),
                 trailing: (unread[id] ?? 0) > 0 ? CircleAvatar(radius: 12, child: Text(unread[id].toString(), style: const TextStyle(fontSize: 11))) : null,
                 onTap: () => open(c),
               );
