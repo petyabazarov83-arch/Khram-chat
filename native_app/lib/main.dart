@@ -670,7 +670,7 @@ class _MessengerState extends State<Messenger> {
 
     // Accept common input styles: +7 (999) 000-00-00, 8 999..., 999...
     // Keep only digits, then mirror the server's Russian national-number rules.
-    var digits = value.replaceAll(RegExp(r'\\D'), '');
+    var digits = value.replaceAll(RegExp(r'\D'), '');
     if (digits.length == 11 && digits.startsWith('8')) digits = '7' + digits.substring(1);
     if (digits.length == 10) digits = '7' + digits;
     if (digits.length < 8 || digits.length > 15 || digits.startsWith('0')) {
