@@ -323,21 +323,24 @@ class _KhramPersonalRoomPageState extends State<KhramPersonalRoomPage> {
     finally { if (mounted) setState(() => saving = false); }
   }
 
-  Color get roomAccent {
-    final value = accent.text.trim();
-    if (RegExp(r'^#[0-9a-fA-F]{6}
+  @override
+  void dispose() {
+    emoji.dispose(); headline.dispose(); about.dispose(); accent.dispose();
+    for (final c in [...pinTitles, ...pinDetails, ...pinEmojis]) { c.dispose(); }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Личная комната'), actions: [IconButton(onPressed: load, icon: const Icon(Icons.refresh))]),
     body: loading ? const Center(child: CircularProgressIndicator())
       : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(error!, textAlign: TextAlign.center)))
       : ListView(padding: const EdgeInsets.all(18), children: [
         const Text('Твоё пространство в ХРАМе', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
         const SizedBox(height: 12),
-        TextField(controller: emoji, maxLength: 4, decoration: const InputDecoration(labelText: 'Символ комнаты'),
-          onChanged: (_) => setState(() {})),
-        TextField(controller: headline, maxLength: 48, decoration: const InputDecoration(labelText: 'Заголовок'),
-          onChanged: (_) => setState(() {})),
-        TextField(controller: about, maxLength: 280, maxLines: 3, decoration: const InputDecoration(labelText: 'О себе'),
-          onChanged: (_) => setState(() {})),
+        TextField(controller: emoji, maxLength: 4, decoration: const InputDecoration(labelText: 'Символ комнаты')),
+        TextField(controller: headline, maxLength: 48, decoration: const InputDecoration(labelText: 'Заголовок')),
+        TextField(controller: about, maxLength: 280, maxLines: 3, decoration: const InputDecoration(labelText: 'О себе')),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(value: theme, decoration: const InputDecoration(labelText: 'Оформление'),
           items: const [
@@ -346,7 +349,7 @@ class _KhramPersonalRoomPageState extends State<KhramPersonalRoomPage> {
             DropdownMenuItem(value: 'aurora', child: Text('Северное сияние')),
             DropdownMenuItem(value: 'sunset', child: Text('Закат')),
           ], onChanged: saving ? null : (v) { if (v != null) setState(() => theme = v); }),
-        TextField(controller: accent, decoration: const InputDecoration(labelText: 'Акцентный цвет (#RRGGBB)'), onChanged: (_) => setState(() {})),
+        TextField(controller: accent, decoration: const InputDecoration(labelText: 'Акцентный цвет (#RRGGBB)')),
         DropdownButtonFormField<String>(value: visibility, decoration: const InputDecoration(labelText: 'Кто видит комнату'),
           items: const [
             DropdownMenuItem(value: 'private', child: Text('Только я')),
@@ -360,31 +363,7 @@ class _KhramPersonalRoomPageState extends State<KhramPersonalRoomPage> {
           TextField(controller: pinDetails[i], maxLength: 90, decoration: const InputDecoration(labelText: 'Описание')),
         ]))),
         const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            gradient: roomBackground,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: roomAccent, width: 2),
-          ),
-          child: Column(children: [
-            Text(emoji.text.trim().isEmpty ? '✨' : emoji.text.trim(), style: const TextStyle(fontSize: 38)),
-            Text('Твоя комната', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: roomAccent)),
-            const SizedBox(height: 8),
-            Text(headline.text.trim().isEmpty ? 'Добро пожаловать' : headline.text.trim(),
-              textAlign: TextAlign.center, style: const TextStyle(fontSize: 17, color: Colors.white)),
-            const SizedBox(height: 6),
-            Text(about.text.trim().isEmpty ? 'Здесь появится твоё описание.' : about.text.trim(),
-              textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
-          ]),
-        ),
-        const SizedBox(height: 12),
         FilledButton.icon(onPressed: saving ? null : save, icon: const Icon(Icons.save), label: Text(saving ? 'Сохраняем…' : 'Сохранить комнату')),
-        if (visibility == 'public') ...[
-          const SizedBox(height: 8),
-          OutlinedButton.icon(onPressed: copyPublicRoomLink,
-            icon: const Icon(Icons.link), label: const Text('Скопировать ссылку на комнату')),
-        ],
       ]),
   );
 }
