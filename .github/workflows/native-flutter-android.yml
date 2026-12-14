@@ -132,6 +132,48 @@ jobs:
           PY
       - name: Install packages
         run: flutter pub get
+      - name: Force compile SDK 36 in resolved Android plugins
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          roots = [
+              Path.home() / '.pub-cache' / 'hosted' / 'pub.dev',
+              Path.home() / '.pub-cache' / 'hosted' / 'pub.dartlang.org',
+          ]
+          gradle_files = []
+          for root in roots:
+              if root.exists():
+                  gradle_files.extend(root.glob('*/android/build.gradle'))
+                  gradle_files.extend(root.glob('*/android/build.gradle.kts'))
+
+          pattern = re.compile(
+              r'(\\bcompileSdk(?:Version)?\\s*(?:=\\s*|\\s+))'
+              r'(?:flutter\\.compileSdkVersion|[0-9]+)\\b'
+          )
+          changed = []
+          for path in gradle_files:
+              source = path.read_text()
+              updated, count = pattern.subn(r'\\g<1>36', source)
+              if count:
+                  path.write_text(updated)
+                  changed.append((str(path), count))
+
+          file_picker = [item for item in changed if '/file_picker-' in item[0]]
+          if not file_picker:
+              candidates = [p for p in gradle_files if '/file_picker-' in str(p)]
+              if candidates:
+                  raise SystemExit(
+                      'file_picker Gradle file found but compileSdk declaration was not patched: '
+                      + ', '.join(map(str, candidates))
+                  )
+              raise SystemExit('file_picker Android Gradle project was not found in pub cache')
+
+          print('Patched Android plugin compileSdk declarations to 36:')
+          for path, count in changed:
+              print(f'  {path}: {count} replacement(s)')
+          PY
       - name: Add Android permissions
         run: |
           python3 - <<'PY'
