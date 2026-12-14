@@ -1196,8 +1196,11 @@ class _MessengerState extends State<Messenger> {
                                       } catch (e) { refresh(() => panelError = e.toString()); }
                                     },
                                     itemBuilder: (_) => const [
+                                      PopupMenuItem<int?>(value: 1, child: Text('Заблокировать на 1 час')),
+                                      PopupMenuItem<int?>(value: 24, child: Text('Заблокировать на 24 часа')),
                                       PopupMenuItem<int?>(value: 72, child: Text('Заблокировать на 3 дня')),
                                       PopupMenuItem<int?>(value: 168, child: Text('Заблокировать на 7 дней')),
+                                      PopupMenuItem<int?>(value: 720, child: Text('Заблокировать на 30 дней')),
                                       PopupMenuItem<int?>(value: null, child: Text('Заблокировать навсегда')),
                                     ],
                                     child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.gavel_outlined)),
