@@ -846,11 +846,22 @@ class _MessengerState extends State<Messenger> {
       final connectedRoom = Room();
       room = connectedRoom;
       await connectedRoom.connect(url, token);
-      stage = 'включение микрофона';
-      await connectedRoom.localParticipant?.setMicrophoneEnabled(true);
+      var microphoneReady = false;
+      try {
+        stage = 'включение микрофона';
+        await connectedRoom.localParticipant?.setMicrophoneEnabled(true);
+        microphoneReady = true;
+      } catch (micError) {
+        // A microphone failure must not tear down an otherwise valid group call.
+        microphoneReady = false;
+      }
       if (!Platform.isAndroid) {
-        stage = 'включение камеры';
-        await connectedRoom.localParticipant?.setCameraEnabled(true);
+        try {
+          stage = 'включение камеры';
+          await connectedRoom.localParticipant?.setCameraEnabled(true);
+        } catch (_) {
+          // Camera is optional; keep the participant connected.
+        }
       }
       if (!mounted) {
         await room.disconnect();
@@ -861,7 +872,7 @@ class _MessengerState extends State<Messenger> {
         (item) => item?['id']?.toString() == groupId, orElse: () => null,
       );
       await Navigator.push(context, MaterialPageRoute(
-        builder: (_) => CallPage(room: connectedRoom, title: group?['name']?.toString() ?? 'Групповой звонок'),
+        builder: (_) => CallPage(room: connectedRoom, title: group?['name']?.toString() ?? 'Групповой звонок', initialMic: microphoneReady),
       ));
       await connectedRoom.disconnect();
       socket?.emit('livekit-group-call-leave', {'groupId': groupId});
@@ -896,15 +907,20 @@ class _MessengerState extends State<Messenger> {
       stage = 'подключение к комнате LiveKit';
       room = Room();
       await room.connect(url, token);
-      stage = 'включение микрофона Windows';
-      await room.localParticipant?.setMicrophoneEnabled(true);
+      var microphoneReady = false;
+      try {
+        stage = 'включение микрофона';
+        await room.localParticipant?.setMicrophoneEnabled(true);
+        microphoneReady = true;
+      } catch (_) {
+        microphoneReady = false;
+      }
       if (!Platform.isAndroid) {
-        stage = 'включение камеры';
-        await room.localParticipant?.setCameraEnabled(true);
+        try { await room.localParticipant?.setCameraEnabled(true); } catch (_) {}
       }
       if (!mounted) { await room.disconnect(); return; }
       stage = 'открытие окна звонка';
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(room: room!, title: caller ?? 'Звонок')));
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(room: room!, title: caller ?? 'Звонок', initialMic: microphoneReady)));
       await room.disconnect();
       socket?.emit('livekit-call-end', {'callId': id});
       if (mounted) setState(() { callId = null; caller = null; });
@@ -1662,18 +1678,26 @@ class _MessengerState extends State<Messenger> {
 }
 
 class CallPage extends StatefulWidget {
-  const CallPage({super.key, required this.room, required this.title});
+  const CallPage({super.key, required this.room, required this.title, this.initialMic = false});
   final Room room;
   final String title;
+  final bool initialMic;
   @override
   State<CallPage> createState() => _CallPageState();
 }
 class _CallPageState extends State<CallPage> {
-  bool mic = true, camera = !Platform.isAndroid, screenSharing = false;
+  late bool mic;
+  bool camera = !Platform.isAndroid, screenSharing = false;
 
   @override
   void initState() {
     super.initState();
+    mic = widget.initialMic;
+
+  @override
+  void initState() {
+    super.initState();
+    mic = widget.initialMic;
     widget.room.addListener(_roomChanged);
     for (final participant in widget.room.remoteParticipants.values) {
       participant.addListener(_roomChanged);
@@ -1823,7 +1847,17 @@ class _CallPageState extends State<CallPage> {
         spacing: 12,
         runSpacing: 10,
         children: [
-          IconButton.filled(onPressed: () async { mic = !mic; await widget.room.localParticipant?.setMicrophoneEnabled(mic); if (mounted) setState(() {}); }, icon: Icon(mic ? Icons.mic : Icons.mic_off), tooltip: mic ? 'Выключить микрофон' : 'Включить микрофон'),
+          IconButton.filled(onPressed: () async {
+            final next = !mic;
+            try {
+              await widget.room.localParticipant?.setMicrophoneEnabled(next);
+              if (mounted) setState(() => mic = next);
+            } catch (e) {
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Микрофон недоступен. Проверь разрешение и устройство: ${e.toString().replaceFirst('Exception: ', '')}')),
+              );
+            }
+          }, icon: Icon(mic ? Icons.mic : Icons.mic_off), tooltip: mic ? 'Выключить микрофон' : 'Включить микрофон'),
           IconButton.filled(onPressed: () async { camera = !camera; await widget.room.localParticipant?.setCameraEnabled(camera); if (mounted) setState(() {}); }, icon: Icon(camera ? Icons.videocam : Icons.videocam_off), tooltip: camera ? 'Выключить камеру' : 'Включить камеру (на Android запускается вручную)'),
           IconButton.filledTonal(
             onPressed: _toggleScreenShare,
