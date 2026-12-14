@@ -56,6 +56,19 @@ function registerLiveKitCalls({ app, io, auth, chatStore }) {
     return result.rowCount > 0;
   }
 
+  async function notifyGroupMembers(groupId, eventName, payload, excludeUid = null) {
+    if (!auth.pool) return;
+    const result = await auth.pool.query(
+      'SELECT user_uid FROM group_members WHERE group_id=$1',
+      [groupId]
+    );
+    for (const row of result.rows) {
+      const uid = String(row.user_uid || '');
+      if (!uid || uid === excludeUid) continue;
+      io.to(uid).emit(eventName, payload);
+    }
+  }
+
   async function makeGroupToken(uid, call) {
     const accessToken = new AccessToken(
       process.env.LIVEKIT_API_KEY,
@@ -99,10 +112,12 @@ function registerLiveKitCalls({ app, io, auth, chatStore }) {
       const token = await makeGroupToken(req.authUser.uid, call);
       call.participants.add(req.authUser.uid);
       if (isNewCall) {
-        io.to(groupId).emit('livekit-group-call-started', {
+        // Notify each member's private socket room. Do not rely only on
+        // Socket.IO group-room membership for incoming call invitations.
+        await notifyGroupMembers(groupId, 'livekit-group-call-started', {
           groupId, callId: call.callId, fromUid: req.authUser.uid,
           fromName: req.authUser.username
-        });
+        }, req.authUser.uid);
       }
       res.set('Cache-Control', 'no-store');
       res.status(isNewCall ? 201 : 200).json({
