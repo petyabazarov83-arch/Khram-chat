@@ -271,6 +271,22 @@ class _MessengerState extends State<Messenger> {
     ? value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
     : <Map<String, dynamic>>[];
 
+  // The API returns signed media paths such as /uploads/file.mp4?token=...
+  // Resolve them against the production API origin before passing them to
+  // Flutter's network image/audio/video widgets.
+  String? resolveMediaUrl(dynamic value) {
+    final raw = value?.toString().trim() ?? '';
+    if (raw.isEmpty) return null;
+    final parsed = Uri.tryParse(raw);
+    if (parsed == null) return null;
+    if (parsed.hasScheme) {
+      return (parsed.scheme == 'http' || parsed.scheme == 'https') ? raw : null;
+    }
+    if (raw.startsWith('//')) return 'https:$raw';
+    return Uri.parse(apiBase).resolveUri(parsed).toString();
+  }
+
+
   void connect() async {
     try {
       profile = (await Api.get('/api/auth/me', auth: true))['user'] as Map<String, dynamic>;
@@ -1501,6 +1517,7 @@ class _MessengerState extends State<Messenger> {
       padding: const EdgeInsets.all(12), itemCount: messages.length,
       itemBuilder: (ctx, i) {
         final m = messages[i]; final mine = m['senderUid'] == profile['uid'];
+        final mediaUrl = resolveMediaUrl(m['content']);
         final reactions = (m['reactions'] as List? ?? const []).whereType<Map>().toList();
         return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: GestureDetector(
           onLongPress: () => messageActions(m),
@@ -1509,21 +1526,21 @@ class _MessengerState extends State<Messenger> {
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
             decoration: BoxDecoration(color: mine ? const Color(0xFF4A3516) : const Color(0xFF1B2635), borderRadius: BorderRadius.circular(14)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (m['type'] == 'image' && (m['content']?.toString().startsWith('http') ?? false))
-                ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['content'].toString(), width: 240, height: 190, fit: BoxFit.cover,
+              if (m['type'] == 'image' && mediaUrl != null)
+                ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(mediaUrl!, width: 240, height: 190, fit: BoxFit.cover,
                   errorBuilder: (_, __, ___) => const Text('Не удалось загрузить изображение'))),
-              if ((m['type'] == 'gif' || m['isSticker'] == true) && (m['content']?.toString().startsWith('http') ?? false))
-                ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['content'].toString(), width: 220, height: 190, fit: BoxFit.contain,
+              if ((m['type'] == 'gif' || m['isSticker'] == true) && mediaUrl != null)
+                ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(mediaUrl!, width: 220, height: 190, fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Text('Не удалось загрузить анимацию'))),
               if (m['type'] == 'file' && m['isSticker'] != true) Row(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.insert_drive_file_outlined, size: 20),
                 const SizedBox(width: 8),
                 Flexible(child: Text(m['fileName']?.toString() ?? 'Файл', maxLines: 2, overflow: TextOverflow.ellipsis)),
               ]),
-              if (m['type'] == 'audio' && (m['content']?.toString().startsWith('http') ?? false))
-                KhramVoicePlayer(url: m['content'].toString(), style: voiceStyle),
-              if (m['type'] == 'circle' && (m['content']?.toString().startsWith('http') ?? false))
-                KhramVideoNotePlayer(url: m['content'].toString()),
+              if (m['type'] == 'audio' && mediaUrl != null)
+                KhramVoicePlayer(url: mediaUrl!, style: voiceStyle),
+              if (m['type'] == 'circle' && mediaUrl != null)
+                KhramVideoNotePlayer(url: mediaUrl!),
               if (m['type'] == 'call_event') Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(m['callStatus'] == 'missed' ? Icons.call_missed : Icons.call, size: 19,
                   color: m['callStatus'] == 'missed' ? Colors.redAccent : Colors.greenAccent),
