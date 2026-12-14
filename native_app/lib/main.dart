@@ -1695,7 +1695,6 @@ class _CallPageState extends State<CallPage> {
     mic = widget.initialMic;
 
   @override
-  @override
   void initState() {
     super.initState();
     mic = widget.initialMic;
