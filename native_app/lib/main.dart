@@ -85,7 +85,7 @@ class Api {
     final request = http.MultipartRequest('POST', uri('/upload'));
     if (token != null) request.headers['Authorization'] = 'Bearer ' + token!;
     request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: fileName));
-    final streamed = await request.send().timeout(const Duration(minutes: 3));
+    final streamed = await request.send().timeout(const Duration(minutes: 15));
     final response = await http.Response.fromStream(streamed);
     return _decodeResponse(response, 'POST', '/upload');
   }
