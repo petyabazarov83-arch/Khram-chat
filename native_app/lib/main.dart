@@ -238,6 +238,69 @@ class _AuthPageState extends State<AuthPage> {
   );
 }
 
+class SearchContactDialog extends StatefulWidget {
+  const SearchContactDialog({super.key});
+
+  @override
+  State<SearchContactDialog> createState() => _SearchContactDialogState();
+}
+
+class _SearchContactDialogState extends State<SearchContactDialog> {
+  final TextEditingController controller = TextEditingController();
+  int mode = 0;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Найти контакт'),
+    content: Column(mainAxisSize: MainAxisSize.min, children: [
+      SegmentedButton<int>(
+        segments: const [
+          ButtonSegment(value: 0, label: Text('UID'), icon: Icon(Icons.fingerprint)),
+          ButtonSegment(value: 1, label: Text('Телефон'), icon: Icon(Icons.phone)),
+        ],
+        selected: {mode},
+        onSelectionChanged: (value) {
+          if (value.isEmpty || !mounted) return;
+          setState(() => mode = value.first);
+        },
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: controller,
+        autofocus: true,
+        keyboardType: mode == 1 ? TextInputType.phone : TextInputType.text,
+        textInputAction: TextInputAction.search,
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(
+          hintText: mode == 1 ? '+79990000000' : 'user-...',
+          labelText: mode == 1 ? 'Номер в международном формате' : 'UID пользователя',
+        ),
+      ),
+      if (mode == 1) const Padding(
+        padding: EdgeInsets.only(top: 8),
+        child: Text(
+          'Найти по номеру можно только пользователей, которые разрешили такой поиск.',
+          style: TextStyle(fontSize: 12, color: Colors.white60),
+        ),
+      ),
+    ]),
+    actions: [
+      TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+      FilledButton(onPressed: _submit, child: const Text('Найти')),
+    ],
+  );
+
+  void _submit() {
+    Navigator.of(context).pop({'mode': mode, 'value': controller.text.trim()});
+  }
+}
+
 class Messenger extends StatefulWidget {
   const Messenger({super.key});
   @override
@@ -565,68 +628,49 @@ class _MessengerState extends State<Messenger> {
     input.clear();
   }
   Future<void> findUid() async {
-    final c = TextEditingController();
-    var mode = 0;
-    final query = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(
-      builder: (ctx, refresh) => AlertDialog(
-        title: const Text('Найти контакт'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 0, label: Text('UID'), icon: Icon(Icons.fingerprint)),
-              ButtonSegment(value: 1, label: Text('Телефон'), icon: Icon(Icons.phone)),
-            ],
-            selected: {mode},
-            onSelectionChanged: (value) => refresh(() => mode = value.first),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: c,
-            keyboardType: mode == 1 ? TextInputType.phone : TextInputType.text,
-            decoration: InputDecoration(
-              hintText: mode == 1 ? '+79990000000' : 'user-...',
-              labelText: mode == 1 ? 'Номер в международном формате' : 'UID пользователя',
-            ),
-          ),
-          if (mode == 1) const Padding(
-            padding: EdgeInsets.only(top: 8),
-            child: Text('Найти по номеру можно только пользователей, которые разрешили такой поиск.',
-              style: TextStyle(fontSize: 12, color: Colors.white60)),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, {'mode': mode, 'value': c.text.trim()}), child: const Text('Найти')),
-        ],
-      ),
-    ));
-    c.dispose();
-    if (query == null) return;
+    if (!mounted) return;
+    final query = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => const SearchContactDialog(),
+    );
+    if (!mounted || query == null) return;
     final value = (query['value'] ?? '').toString().trim();
     if (value.isEmpty) return;
+
     if (query['mode'] == 0) {
       socket?.once('uid-search-result', (d) {
-        if (!mounted || d is! Map || d['user'] == null) { snack('Пользователь не найден'); return; }
-        final u = Map<String, dynamic>.from(d['user'] as Map);
-        open({'id': u['uid'], 'name': u['name'], 'isGroup': false});
+        if (!mounted || d is! Map || d['user'] == null) {
+          snack('Пользователь не найден');
+          return;
+        }
+        final user = Map<String, dynamic>.from(d['user'] as Map);
+        open({'id': user['uid'], 'name': user['name'], 'isGroup': false});
       });
-      socket?.once('uid-search-error', (d) => snack(d is Map ? d['error'].toString() : 'Ошибка поиска'));
+      socket?.once('uid-search-error', (d) {
+        if (mounted) snack(d is Map ? d['error'].toString() : 'Ошибка поиска');
+      });
       socket?.emit('find-user-by-uid', {'uid': value});
       return;
     }
-    final normalized = value.replaceAll(RegExp(r'[\s()-]'), '');
-    if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(normalized)) {
+
+    final normalized = value.replaceAll(RegExp(r'[\\s()-]'), '');
+    if (!RegExp(r'^\\+[1-9]\\d{7,14}$').hasMatch(normalized)) {
       snack('Укажи номер в международном формате, например +79990000000');
       return;
     }
     socket?.once('contacts-synced', (d) {
       if (!mounted) return;
       final found = maps(d);
-      if (found.isEmpty) { snack('Аккаунт не найден или поиск по номеру отключён'); return; }
+      if (found.isEmpty) {
+        snack('Аккаунт не найден или поиск по номеру отключён');
+        return;
+      }
       final user = found.first;
       open({'id': user['uid'], 'name': user['name'], 'isGroup': false});
     });
-    socket?.once('phone-search-error', (d) => snack(d is Map ? d['error'].toString() : 'Ошибка поиска'));
+    socket?.once('phone-search-error', (d) {
+      if (mounted) snack(d is Map ? d['error'].toString() : 'Ошибка поиска');
+    });
     socket?.emit('sync-contacts', [normalized]);
   }
 
