@@ -1129,9 +1129,10 @@ class _MessengerState extends State<Messenger> {
       var loadingPanel = true;
       var initialLoadStarted = false;
       String? panelError;
+      String? banWarning;
       final helperUid = TextEditingController();
       Future<void> reload(StateSetter refresh) async {
-        refresh(() { loadingPanel = true; panelError = null; });
+        refresh(() { loadingPanel = true; panelError = null; banWarning = null; });
         try {
           final result = await Api.get('/api/owner/reports', auth: true);
           reports = (result['reports'] as List? ?? const []).whereType<Map>()
@@ -1148,7 +1149,9 @@ class _MessengerState extends State<Messenger> {
                 .map((e) => Map<String, dynamic>.from(e)).toList();
             } catch (e) {
               bans = [];
-              panelError = 'Жалобы и помощники загружены, но список блокировок пока недоступен на сервере: $e';
+              // The production server may not yet expose ban management.
+              // Keep reports/helpers visible and show a non-blocking notice.
+              banWarning = 'Управление блокировками пока недоступно на сервере.';
             }
           }
         } catch (e) { panelError = e.toString().replaceFirst('Exception: ', ''); }
@@ -1166,6 +1169,8 @@ class _MessengerState extends State<Messenger> {
               ? const Center(child: CircularProgressIndicator())
               : panelError != null ? Center(child: Text(panelError!))
               : Column(children: [
+                  if (banWarning != null)
+                    Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(banWarning!, style: const TextStyle(color: Colors.orangeAccent))),
                   Row(children: [
                     Expanded(child: Text('Жалобы: ${reports.length}', style: const TextStyle(fontWeight: FontWeight.bold))),
                     IconButton(onPressed: () => reload(refresh), icon: const Icon(Icons.refresh), tooltip: 'Обновить'),
