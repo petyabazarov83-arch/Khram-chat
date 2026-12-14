@@ -149,8 +149,8 @@ jobs:
                   gradle_files.extend(root.glob('*/android/build.gradle.kts'))
 
           pattern = re.compile(
-              r'(\\bcompileSdk(?:Version)?\\s*(?:=\\s*|\\s+))'
-              r'(?:flutter\\.compileSdkVersion|[0-9]+)\\b'
+              r'(\bcompileSdk(?:Version)?\s*(?:=\s*|\s+))'
+              r'(?:flutter\.compileSdkVersion|[0-9]+)\b'
           )
           changed = []
           for path in gradle_files:
