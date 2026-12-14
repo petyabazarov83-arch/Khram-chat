@@ -47,7 +47,7 @@ class Api {
         decoded = jsonDecode(body);
       } catch (_) {
         final contentType = response.headers['content-type'] ?? 'не указан';
-        final compact = body.replaceAll(RegExp(r'\\s+'), ' ').trim();
+        final compact = body.replaceAll(RegExp(r'\s+'), ' ').trim();
         final preview = compact.length > 180 ? compact.substring(0, 180) : compact;
         final requestUrl = response.request?.url.toString() ?? uri(path).toString();
         throw FormatException(
