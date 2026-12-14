@@ -851,17 +851,11 @@ class _MessengerState extends State<Messenger> {
         stage = 'включение микрофона';
         await connectedRoom.localParticipant?.setMicrophoneEnabled(true);
         microphoneReady = true;
-      } catch (micError) {
-        // A microphone failure must not tear down an otherwise valid group call.
-        microphoneReady = false;
+      } catch (_) {
+        // Keep the participant in the room if audio capture is unavailable.
       }
       if (!Platform.isAndroid) {
-        try {
-          stage = 'включение камеры';
-          await connectedRoom.localParticipant?.setCameraEnabled(true);
-        } catch (_) {
-          // Camera is optional; keep the participant connected.
-        }
+        try { await connectedRoom.localParticipant?.setCameraEnabled(true); } catch (_) {}
       }
       if (!mounted) {
         await room.disconnect();
@@ -912,9 +906,7 @@ class _MessengerState extends State<Messenger> {
         stage = 'включение микрофона';
         await room.localParticipant?.setMicrophoneEnabled(true);
         microphoneReady = true;
-      } catch (_) {
-        microphoneReady = false;
-      }
+      } catch (_) {}
       if (!Platform.isAndroid) {
         try { await room.localParticipant?.setCameraEnabled(true); } catch (_) {}
       }
@@ -1693,11 +1685,6 @@ class _CallPageState extends State<CallPage> {
   void initState() {
     super.initState();
     mic = widget.initialMic;
-
-  @override
-  void initState() {
-    super.initState();
-    mic = widget.initialMic;
     widget.room.addListener(_roomChanged);
     for (final participant in widget.room.remoteParticipants.values) {
       participant.addListener(_roomChanged);
@@ -1854,7 +1841,7 @@ class _CallPageState extends State<CallPage> {
               if (mounted) setState(() => mic = next);
             } catch (e) {
               if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Микрофон недоступен. Проверь разрешение и устройство: ${e.toString().replaceFirst('Exception: ', '')}')),
+                SnackBar(content: Text('Микрофон не запустился: ${e.toString().replaceFirst('Exception: ', '')}')),
               );
             }
           }, icon: Icon(mic ? Icons.mic : Icons.mic_off), tooltip: mic ? 'Выключить микрофон' : 'Включить микрофон'),
