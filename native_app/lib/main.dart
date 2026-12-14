@@ -756,12 +756,13 @@ class _MessengerState extends State<Messenger> {
       final token = data['token']?.toString() ?? '';
       if (url.isEmpty || token.isEmpty) throw Exception('Сервер не вернул адрес комнаты или токен.');
       stage = 'подключение к групповой комнате LiveKit';
-      room = Room();
-      await room.connect(url, token);
+      final connectedRoom = Room();
+      room = connectedRoom;
+      await connectedRoom.connect(url, token);
       stage = 'включение микрофона';
-      await room.localParticipant?.setMicrophoneEnabled(true);
+      await connectedRoom.localParticipant?.setMicrophoneEnabled(true);
       stage = 'включение камеры';
-      await room.localParticipant?.setCameraEnabled(true);
+      await connectedRoom.localParticipant?.setCameraEnabled(true);
       if (!mounted) {
         await room.disconnect();
         socket?.emit('livekit-group-call-leave', {'groupId': groupId});
@@ -771,9 +772,9 @@ class _MessengerState extends State<Messenger> {
         (item) => item?['id']?.toString() == groupId, orElse: () => null,
       );
       await Navigator.push(context, MaterialPageRoute(
-        builder: (_) => CallPage(room: room, title: group?['name']?.toString() ?? 'Групповой звонок'),
+        builder: (_) => CallPage(room: connectedRoom, title: group?['name']?.toString() ?? 'Групповой звонок'),
       ));
-      await room.disconnect();
+      await connectedRoom.disconnect();
       socket?.emit('livekit-group-call-leave', {'groupId': groupId});
     } catch (e) {
       try { await room?.disconnect(); } catch (_) {}
