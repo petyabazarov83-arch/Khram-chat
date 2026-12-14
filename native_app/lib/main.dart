@@ -694,28 +694,58 @@ class _MessengerState extends State<Messenger> {
     socket?.emit('sync-contacts', [normalized]);
   }
 
+  Future<List<String>?> chooseGroupContacts({String title = 'Выбрать участников'}) async {
+    final available = contacts.where((contact) {
+      final uid = contact['uid']?.toString() ?? '';
+      return uid.isNotEmpty && uid != profile['uid']?.toString();
+    }).toList();
+    if (available.isEmpty) {
+      snack('Сначала добавь людей в контакты через поиск по UID или номеру телефона.');
+      return null;
+    }
+    final selected = <String>{};
+    return showDialog<List<String>>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, refresh) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(width: 420, height: 360, child: ListView(children: [
+          for (final contact in available)
+            CheckboxListTile(
+              value: selected.contains(contact['uid'].toString()),
+              title: Text(contact['name']?.toString() ?? 'Контакт'),
+              subtitle: Text(contact['uid'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+              onChanged: (checked) => refresh(() {
+                final uid = contact['uid'].toString();
+                if (checked == true) { selected.add(uid); } else { selected.remove(uid); }
+              }),
+            ),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, selected.toList()), child: Text('Выбрать (${selected.length})')),
+        ],
+      ),
+    ));
+  }
+
   Future<void> createGroup() async {
     final name = TextEditingController();
-    final members = TextEditingController();
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Создать группу'),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(controller: name, maxLength: 80, decoration: const InputDecoration(labelText: 'Название группы')),
-        TextField(controller: members, maxLines: 3, decoration: const InputDecoration(labelText: 'UID участников через запятую')),
-      ]),
+      content: TextField(controller: name, maxLength: 80, decoration: const InputDecoration(labelText: 'Название группы')),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Создать'))],
     ));
     if (ok == true && name.text.trim().isNotEmpty) {
-      final ids = members.text.split(RegExp(r'[,;\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+      final ids = await chooseGroupContacts(title: 'Добавить друзей в группу');
+      if (!mounted) { name.dispose(); return; }
       final completer = Completer<void>();
       socket?.once('group-created', (_) { if (!completer.isCompleted) completer.complete(); });
       socket?.once('chat-error', (d) { if (!completer.isCompleted) completer.completeError(Exception(d is Map ? d['error'] : 'Не удалось создать группу')); });
-      socket?.emit('create-group', {'name': name.text.trim(), 'members': ids});
+      socket?.emit('create-group', {'name': name.text.trim(), 'members': ids ?? <String>[]});
       try { await completer.future.timeout(const Duration(seconds: 12)); if (mounted) snack('Группа создана'); }
       catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
     }
-    name.dispose(); members.dispose();
+    name.dispose();
   }
 
   Future<void> manageGroup() async {
@@ -769,19 +799,20 @@ class _MessengerState extends State<Messenger> {
   }
 
   Future<void> addGroupMembers(String groupId) async {
-    final input = TextEditingController();
-    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('Добавить участников'),
-      content: TextField(controller: input, maxLines: 3, decoration: const InputDecoration(labelText: 'UID через запятую')),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Добавить'))],
-    ));
-    if (ok == true) {
-      final ids = input.text.split(RegExp(r'[,;\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
-      socket?.emit('group-add-members', {'groupId': groupId, 'members': ids});
-      snack('Запрос на добавление участников отправлен');
+    final ids = await chooseGroupContacts(title: 'Добавить участников в группу');
+    if (ids == null || ids.isEmpty) return;
+    final completer = Completer<void>();
+    socket?.once('group-updated', (_) { if (!completer.isCompleted) completer.complete(); });
+    socket?.once('group-management-error', (d) {
+      if (!completer.isCompleted) completer.completeError(Exception(d is Map ? d['error'] : 'Не удалось добавить участников'));
+    });
+    socket?.emit('group-add-members', {'groupId': groupId, 'members': ids});
+    try {
+      await completer.future.timeout(const Duration(seconds: 12));
+      if (mounted) snack('Участники добавлены в группу');
+    } catch (e) {
+      if (mounted) snack(e.toString().replaceFirst('Exception: ', ''));
     }
-    input.dispose();
   }
 
   Future<void> startCall() async {
