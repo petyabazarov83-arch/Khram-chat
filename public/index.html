@@ -1462,7 +1462,7 @@
           <button type="button" id="my-sticker-add" class="call-btn">＋ Создать</button>
           <input type="file" id="my-sticker-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
         </div>
-        <div id="my-sticker-status" class="gif-catalog-status" role="status" aria-live="polite">Загрузи PNG, JPG, GIF или WebP (до 512 КБ).</div>
+        <div id="my-sticker-status" class="gif-catalog-status" role="status" aria-live="polite">Загрузи PNG, JPG, GIF или WebP (до 39 МБ).</div>
         <div id="my-sticker-results" class="sticker-catalog-results"></div>
       </section>
 
@@ -3567,7 +3567,7 @@
     document.getElementById('my-sticker-file').addEventListener('change', async event => {
       const file = event.target.files && event.target.files[0];
       if (!file) return;
-      if (!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type) || file.size > 512 * 1024) { myStickerStatus.textContent = 'Выбери PNG, JPG, GIF или WebP размером до 512 КБ.'; event.target.value = ''; return; }
+      if (!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type) || file.size > 39 * 1024 * 1024) { myStickerStatus.textContent = 'Выбери PNG, JPG, GIF или WebP размером до 39 МБ.'; event.target.value = ''; return; }
       myStickerStatus.textContent = 'Сохраняем стикер…';
       const form = new FormData(); form.append('image', file); form.append('name', document.getElementById('my-sticker-name').value.trim() || file.name.replace(/\\.[^.]+$/, ''));
       try {
