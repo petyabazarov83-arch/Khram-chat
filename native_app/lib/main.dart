@@ -32,21 +32,54 @@ class Api {
   static const storage = FlutterSecureStorage();
   static String? token;
   static Uri uri(String path) => Uri.parse(apiBase + path);
+
+  // Never feed an HTML proxy/error page to jsonDecode. Include enough response
+  // metadata to identify a stale API URL, missing route, or upstream failure.
+  static Map<String, dynamic> _decodeResponse(
+    http.Response response, String method, String path,
+  ) {
+    final body = response.body;
+    dynamic decoded;
+    if (body.trim().isEmpty) {
+      decoded = <String, dynamic>{};
+    } else {
+      try {
+        decoded = jsonDecode(body);
+      } catch (_) {
+        final contentType = response.headers['content-type'] ?? 'не указан';
+        final compact = body.replaceAll(RegExp(r'\\s+'), ' ').trim();
+        final preview = compact.length > 180 ? compact.substring(0, 180) : compact;
+        final requestUrl = response.request?.url.toString() ?? uri(path).toString();
+        throw FormatException(
+          'Сервер вернул не JSON. Запрос: $method $requestUrl; '
+          'HTTP ${response.statusCode}; Content-Type: $contentType; '
+          'ответ: $preview',
+        );
+      }
+    }
+    if (decoded is! Map) {
+      throw FormatException(
+        'Сервер вернул неожиданный формат вместо JSON-объекта '
+        '(HTTP ${response.statusCode}, $method ${uri(path)}).',
+      );
+    }
+    final data = Map<String, dynamic>.from(decoded);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(data['error'] ?? 'Ошибка сервера: ${response.statusCode}');
+    }
+    return data;
+  }
   static Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body, {bool auth = false}) async {
     final headers = <String, String>{'Content-Type': 'application/json'};
     if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
     final r = await http.post(uri(path), headers: headers, body: jsonEncode(body)).timeout(const Duration(seconds: 25));
-    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
-    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
-    return data;
+    return _decodeResponse(r, 'POST', path);
   }
   static Future<Map<String, dynamic>> get(String path, {bool auth = false}) async {
     final headers = <String, String>{};
     if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
     final r = await http.get(uri(path), headers: headers).timeout(const Duration(seconds: 20));
-    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
-    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
-    return data;
+    return _decodeResponse(r, 'GET', path);
   }
   static Future<Map<String, dynamic>> uploadFile(String fileName, Uint8List bytes) async {
     final request = http.MultipartRequest('POST', uri('/upload'));
@@ -54,9 +87,7 @@ class Api {
     request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: fileName));
     final streamed = await request.send().timeout(const Duration(minutes: 3));
     final response = await http.Response.fromStream(streamed);
-    final data = response.body.isEmpty ? <String, dynamic>{} : (jsonDecode(response.body) as Map).cast<String, dynamic>();
-    if (response.statusCode < 200 || response.statusCode >= 300) throw Exception(data['error'] ?? 'Не удалось загрузить файл.');
-    return data;
+    return _decodeResponse(response, 'POST', '/upload');
   }
   static Future<Map<String, dynamic>> uploadSticker(String name, String fileName, String mime, Uint8List bytes) async {
     final request = http.MultipartRequest('POST', uri('/api/stickers'));
@@ -65,33 +96,25 @@ class Api {
     request.files.add(http.MultipartFile.fromBytes('image', bytes, filename: fileName, contentType: MediaType.parse(mime)));
     final streamed = await request.send().timeout(const Duration(minutes: 2));
     final response = await http.Response.fromStream(streamed);
-    final data = response.body.isEmpty ? <String, dynamic>{} : (jsonDecode(response.body) as Map).cast<String, dynamic>();
-    if (response.statusCode < 200 || response.statusCode >= 300) throw Exception(data['error'] ?? 'Не удалось сохранить стикер.');
-    return data;
+    return _decodeResponse(response, 'POST', '/api/stickers');
   }
   static Future<Map<String, dynamic>> put(String path, Map<String, dynamic> body, {bool auth = false}) async {
     final headers = <String, String>{'Content-Type': 'application/json'};
     if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
     final r = await http.put(uri(path), headers: headers, body: jsonEncode(body)).timeout(const Duration(seconds: 25));
-    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
-    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
-    return data;
+    return _decodeResponse(r, 'PUT', path);
   }
   static Future<Map<String, dynamic>> patch(String path, Map<String, dynamic> body, {bool auth = false}) async {
     final headers = <String, String>{'Content-Type': 'application/json'};
     if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
     final r = await http.patch(uri(path), headers: headers, body: jsonEncode(body)).timeout(const Duration(seconds: 25));
-    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
-    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
-    return data;
+    return _decodeResponse(r, 'PATCH', path);
   }
   static Future<Map<String, dynamic>> delete(String path, {bool auth = false}) async {
     final headers = <String, String>{};
     if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
     final r = await http.delete(uri(path), headers: headers).timeout(const Duration(seconds: 25));
-    final data = r.body.isEmpty ? <String, dynamic>{} : (jsonDecode(r.body) as Map).cast<String, dynamic>();
-    if (r.statusCode < 200 || r.statusCode >= 300) throw Exception(data['error'] ?? 'Ошибка сервера: ' + r.statusCode.toString());
-    return data;
+    return _decodeResponse(r, 'DELETE', path);
   }
   static Future<void> save(String value) async { token = value; await storage.write(key: 'khram_session', value: value); }
   static Future<void> clear() async { token = null; await storage.delete(key: 'khram_session'); }
@@ -676,22 +699,28 @@ class _MessengerState extends State<Messenger> {
 
   Future<void> startCall() async {
     if (active == null) return;
+    var stage = 'подготовка запроса';
     if (active!['isGroup'] == true) {
       try {
         final groupId = active!['id'].toString();
+        stage = 'создание группового звонка на сервере';
         final result = await Api.post('/api/livekit/group-calls', {'groupId': groupId}, auth: true);
+        stage = 'подключение к групповой комнате';
         await joinGroupCall(groupId, result['callId'].toString(), initialData: result);
       } catch (e) {
-        snack(e.toString().replaceFirst('Exception: ', ''));
+        snack('Ошибка звонка (' + stage + '): ' + e.toString().replaceFirst('Exception: ', ''));
       }
       return;
     }
     try {
+      stage = 'создание личного звонка на сервере';
       final result = await Api.post('/api/livekit/calls', {'targetUid': active!['id']}, auth: true);
       callId = result['callId'].toString(); caller = active!['name']?.toString() ?? 'Контакт'; outgoing = true;
       if (mounted) setState(() {});
       snack('Вызываем ' + caller!);
-    } catch (e) { snack(e.toString().replaceFirst('Exception: ', '')); }
+    } catch (e) {
+      snack('Ошибка звонка (' + stage + '): ' + e.toString().replaceFirst('Exception: ', ''));
+    }
   }
   Future<void> showIncomingGroupCall(Map<String, dynamic> data) async {
     final groupId = data['groupId']?.toString() ?? '';
@@ -717,13 +746,21 @@ class _MessengerState extends State<Messenger> {
   }
 
   Future<void> joinGroupCall(String groupId, String callId, {Map<String, dynamic>? initialData}) async {
+    var stage = initialData == null ? 'получение токена группового звонка' : 'подготовка группового звонка';
+    Room? room;
     try {
       final data = initialData ?? await Api.post('/api/livekit/group-token', {
         'groupId': groupId, 'callId': callId,
       }, auth: true);
-      final room = Room();
-      await room.connect(data['url'].toString(), data['token'].toString());
+      final url = data['url']?.toString() ?? '';
+      final token = data['token']?.toString() ?? '';
+      if (url.isEmpty || token.isEmpty) throw Exception('Сервер не вернул адрес комнаты или токен.');
+      stage = 'подключение к групповой комнате LiveKit';
+      room = Room();
+      await room.connect(url, token);
+      stage = 'включение микрофона';
       await room.localParticipant?.setMicrophoneEnabled(true);
+      stage = 'включение камеры';
       await room.localParticipant?.setCameraEnabled(true);
       if (!mounted) {
         await room.disconnect();
@@ -739,8 +776,9 @@ class _MessengerState extends State<Messenger> {
       await room.disconnect();
       socket?.emit('livekit-group-call-leave', {'groupId': groupId});
     } catch (e) {
+      try { await room?.disconnect(); } catch (_) {}
       socket?.emit('livekit-group-call-leave', {'groupId': groupId});
-      if (mounted) snack('Не удалось подключиться к групповому звонку: ${e.toString().replaceFirst('Exception: ', '')}');
+      if (mounted) snack('Ошибка группового звонка (' + stage + '): ' + e.toString().replaceFirst('Exception: ', ''));
     }
   }
 
