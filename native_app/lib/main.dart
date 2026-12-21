@@ -425,7 +425,7 @@ class _MessengerState extends State<Messenger> {
         final group = Map<String, dynamic>.from(d);
         final index = groups.indexWhere((g) => g['id'] == group['id']);
         if (index >= 0) groups[index] = group;
-        if (active != null && active!['id'] == group['id']) active = {...active!, 'name': group['name']};
+        if (active != null && active!['id'] == group['id']) { active = {...active!, 'name': group['name'], 'avatar': group['avatar'], 'settings': group['settings']}; }
       });
     });
     s.on('unread-counts', (d) { if (mounted && d is Map) setState(() => unread = d.map((k,v) => MapEntry(k.toString(), (v as num).toInt()))); });
@@ -805,40 +805,181 @@ class _MessengerState extends State<Messenger> {
     try {
       final details = await completer.future.timeout(const Duration(seconds: 10));
       if (!mounted) return;
-      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
-        title: Text(details['name']?.toString() ?? 'Участники группы'),
-        content: SizedBox(width: 420, height: 380, child: Column(children: [
-          Text('Твоя роль: ${details['myRole'] ?? 'участник'}'),
-          const SizedBox(height: 8),
-          Expanded(child: ListView(children: [
-            for (final member in (details['members'] as List? ?? const []).whereType<Map>())
-              ListTile(
-                dense: true,
-                title: Text(member['name']?.toString() ?? 'Участник'),
-                subtitle: Text('${member['uid']} · ${member['role']}'),
-                trailing: details['myRole'] == 'owner' && member['role'] != 'owner'
-                  ? PopupMenuButton<String>(onSelected: (value) {
-                      socket?.emit(value == 'admin' ? 'group-set-admin' : 'group-set-admin', {
-                        'groupId': groupId, 'memberUid': member['uid'], 'isAdmin': value == 'admin'
-                      });
-                      Navigator.pop(ctx);
-                    }, itemBuilder: (_) => [
-                      PopupMenuItem(value: member['role'] == 'admin' ? 'member' : 'admin', child: Text(member['role'] == 'admin' ? 'Снять администратора' : 'Назначить администратором')),
-                    ])
-                  : null,
+      final nameController = TextEditingController(text: details['name']?.toString() ?? '');
+      final myRole = details['myRole']?.toString() ?? 'member';
+      final settings = Map<String, dynamic>.from(details['settings'] as Map? ?? const {});
+      final isAdmin = myRole == 'owner' || myRole == 'admin';
+      final canRename = isAdmin || settings['info'] == 'all';
+      final canChangePhoto = isAdmin || settings['photo'] == 'all';
+      final canAddMembers = isAdmin || settings['addMembers'] == 'all';
+      var groupAvatar = details['avatar']?.toString() ?? '';
+      var selectingGroupAvatar = false;
+      Future<void> pickGroupAvatar(StateSetter refresh) async {
+        try {
+          refresh(() => selectingGroupAvatar = true);
+          final picked = await FilePicker.platform.pickFiles(type: FileType.image, withData: true);
+          if (picked == null || picked.files.isEmpty) return;
+          final bytes = picked.files.single.bytes;
+          if (bytes == null || bytes.isEmpty) { snack('Не удалось прочитать изображение.'); return; }
+          final decoded = img.decodeImage(bytes);
+          if (decoded == null) { snack('Выбери JPG, PNG или WebP.'); return; }
+          var resized = img.copyResize(decoded, width: 512, height: 512, maintainAspect: true);
+          var quality = 82;
+          var encoded = img.encodeJpg(resized, quality: quality);
+          while (encoded.length > 180000 && quality > 42) {
+            quality -= 8;
+            encoded = img.encodeJpg(resized, quality: quality);
+          }
+          if (encoded.length > 180000) {
+            resized = img.copyResize(decoded, width: 384, height: 384, maintainAspect: true);
+            encoded = img.encodeJpg(resized, quality: 48);
+          }
+          if (encoded.length > 180000) { snack('Фото слишком большое даже после сжатия.'); return; }
+          refresh(() => groupAvatar = 'data:image/jpeg;base64,${base64Encode(encoded)}');
+        } catch (e) {
+          snack('Не удалось обработать фото: ${e.toString().replaceFirst('Exception: ', '')}');
+        } finally {
+          refresh(() => selectingGroupAvatar = false);
+        }
+      }
+      String photoPermission = settings['photo'] == 'all' ? 'all' : 'admins';
+      String infoPermission = settings['info'] == 'all' ? 'all' : 'admins';
+      String addPermission = settings['addMembers'] == 'all' ? 'all' : 'admins';
+      await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          title: const Text('Настройки группы'),
+          content: SizedBox(width: 460, height: 440, child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(controller: nameController, maxLength: 80, enabled: canRename,
+                decoration: const InputDecoration(labelText: 'Название группы')),
+              const SizedBox(height: 8),
+              Text('Твоя роль: $myRole', style: Theme.of(ctx).textTheme.bodySmall),
+              if (canChangePhoto) ...[
+                const SizedBox(height: 8),
+                Row(children: [
+                  CircleAvatar(radius: 24, backgroundImage: groupAvatar.startsWith('data:image/') ? MemoryImage(base64Decode(groupAvatar.substring(groupAvatar.indexOf(',') + 1))) : null,
+                    child: groupAvatar.isEmpty ? const Icon(Icons.group) : null),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(onPressed: selectingGroupAvatar ? null : () => pickGroupAvatar(refresh),
+                    icon: const Icon(Icons.photo_camera_outlined), label: Text(selectingGroupAvatar ? 'Обработка…' : 'Изменить фото')),
+                ]),
+              ],
+              if (myRole == 'owner') ...[
+                const SizedBox(height: 10),
+                const Text('Права участников'),
+                DropdownButtonFormField<String>(
+                  value: photoPermission,
+                  decoration: const InputDecoration(labelText: 'Кто может менять фото'),
+                  items: const [
+                    DropdownMenuItem(value: 'admins', child: Text('Только администраторы')),
+                    DropdownMenuItem(value: 'all', child: Text('Все участники')),
+                  ],
+                  onChanged: (v) => refresh(() => photoPermission = v ?? 'admins'),
+                ),
+                DropdownButtonFormField<String>(
+                  value: infoPermission,
+                  decoration: const InputDecoration(labelText: 'Кто может менять название'),
+                  items: const [
+                    DropdownMenuItem(value: 'admins', child: Text('Только администраторы')),
+                    DropdownMenuItem(value: 'all', child: Text('Все участники')),
+                  ],
+                  onChanged: (v) => refresh(() => infoPermission = v ?? 'admins'),
+                ),
+                DropdownButtonFormField<String>(
+                  value: addPermission,
+                  decoration: const InputDecoration(labelText: 'Кто может добавлять участников'),
+                  items: const [
+                    DropdownMenuItem(value: 'admins', child: Text('Только администраторы')),
+                    DropdownMenuItem(value: 'all', child: Text('Все участники')),
+                  ],
+                  onChanged: (v) => refresh(() => addPermission = v ?? 'admins'),
+                ),
+              ],
+              const Divider(height: 20),
+              const Text('Участники', style: TextStyle(fontWeight: FontWeight.bold)),
+              Expanded(child: ListView(children: [
+                for (final member in (details['members'] as List? ?? const []).whereType<Map>())
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(member['name']?.toString() ?? 'Участник'),
+                    subtitle: Text('${member['uid']} · ${member['role']}'),
+                    trailing: member['role'] != 'owner' &&
+                      (myRole == 'owner' || (myRole == 'admin' && member['role'] == 'member'))
+                      ? PopupMenuButton<String>(
+                        tooltip: 'Действия с участником',
+                        onSelected: (value) {
+                          if (value == 'remove') {
+                            socket?.emit('group-remove-member', {'groupId': groupId, 'memberUid': member['uid']});
+                            Navigator.pop(ctx);
+                            snack('Запрос на удаление участника отправлен');
+                          } else {
+                            socket?.emit('group-set-admin', {
+                              'groupId': groupId, 'memberUid': member['uid'], 'isAdmin': value == 'admin'
+                            });
+                            Navigator.pop(ctx);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (myRole == 'owner')
+                            PopupMenuItem(
+                              value: member['role'] == 'admin' ? 'member' : 'admin',
+                              child: Text(member['role'] == 'admin' ? 'Снять администратора' : 'Назначить администратором'),
+                            ),
+                          const PopupMenuItem(value: 'remove', child: Text('Удалить из группы')),
+                        ],
+                      ) : null,
+                  ),
+              ])),
+            ],
+          )),
+          actions: [
+            if (myRole == 'owner')
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  showDialog<void>(context: context, builder: (confirmCtx) => AlertDialog(
+                    title: const Text('Удалить группу?'),
+                    content: const Text('Группа и её история будут удалены для всех участников.'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(confirmCtx), child: const Text('Отмена')),
+                      FilledButton(onPressed: () {
+                        socket?.emit('delete-chat', {'chatId': groupId, 'isGroup': true});
+                        setState(() { groups.removeWhere((g) => g['id'] == groupId); active = null; messages = []; });
+                        Navigator.pop(confirmCtx);
+                        snack('Запрос на удаление группы отправлен');
+                      }, child: const Text('Удалить')),
+                    ],
+                  ));
+                },
+                child: const Text('Удалить группу', style: TextStyle(color: Colors.red)),
               ),
-          ])),
-        ])),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть')),
-          if (details['myRole'] == 'owner' || details['myRole'] == 'admin')
-            FilledButton(onPressed: () {
-              Navigator.pop(ctx);
-              addGroupMembers(groupId);
-            }, child: const Text('Добавить из контактов')),
-        ],
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть')),
+            if (canRename || canChangePhoto || myRole == 'owner')
+              FilledButton(onPressed: () {
+                final newName = nameController.text.trim();
+                if (newName.isEmpty) { snack('Название группы не может быть пустым'); return; }
+                final payload = <String, dynamic>{'groupId': groupId};
+                if (canRename && newName != details['name']) payload['name'] = newName;
+                if (canChangePhoto && groupAvatar != (details['avatar']?.toString() ?? '')) payload['avatar'] = groupAvatar;
+                if (myRole == 'owner') payload['settings'] = {
+                  'photo': photoPermission, 'info': infoPermission, 'addMembers': addPermission,
+                };
+                if (payload.length > 1) socket?.emit('group-update', payload);
+                Navigator.pop(ctx);
+                if (payload.length > 1) snack('Сохраняем настройки группы…');
+              }, child: const Text('Сохранить')),
+            if (canAddMembers)
+              OutlinedButton(onPressed: () { Navigator.pop(ctx); addGroupMembers(groupId); },
+                child: const Text('Добавить')),
+          ],
+        ),
       ));
-    } catch (e) { if (mounted) snack(e.toString().replaceFirst('Exception: ', '')); }
+      nameController.dispose();
+    } catch (e) {
+      if (mounted) snack(e.toString().replaceFirst('Exception: ', ''));
+    }
   }
 
   Future<void> addGroupMembers(String groupId) async {
