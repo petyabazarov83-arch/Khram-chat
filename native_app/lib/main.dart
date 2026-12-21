@@ -807,8 +807,41 @@ class _MessengerState extends State<Messenger> {
       if (!mounted) return;
       final nameController = TextEditingController(text: details['name']?.toString() ?? '');
       final myRole = details['myRole']?.toString() ?? 'member';
-      final canManage = myRole == 'owner' || myRole == 'admin';
       final settings = Map<String, dynamic>.from(details['settings'] as Map? ?? const {});
+      final isAdmin = myRole == 'owner' || myRole == 'admin';
+      final canRename = isAdmin || settings['info'] == 'all';
+      final canChangePhoto = isAdmin || settings['photo'] == 'all';
+      final canAddMembers = isAdmin || settings['addMembers'] == 'all';
+      var groupAvatar = details['avatar']?.toString() ?? '';
+      var selectingGroupAvatar = false;
+      Future<void> pickGroupAvatar(StateSetter refresh) async {
+        try {
+          refresh(() => selectingGroupAvatar = true);
+          final picked = await FilePicker.platform.pickFiles(type: FileType.image, withData: true);
+          if (picked == null || picked.files.isEmpty) return;
+          final bytes = picked.files.single.bytes;
+          if (bytes == null || bytes.isEmpty) { snack('Не удалось прочитать изображение.'); return; }
+          final decoded = img.decodeImage(bytes);
+          if (decoded == null) { snack('Выбери JPG, PNG или WebP.'); return; }
+          var resized = img.copyResize(decoded, width: 512, height: 512, maintainAspect: true);
+          var quality = 82;
+          var encoded = img.encodeJpg(resized, quality: quality);
+          while (encoded.length > 180000 && quality > 42) {
+            quality -= 8;
+            encoded = img.encodeJpg(resized, quality: quality);
+          }
+          if (encoded.length > 180000) {
+            resized = img.copyResize(decoded, width: 384, height: 384, maintainAspect: true);
+            encoded = img.encodeJpg(resized, quality: 48);
+          }
+          if (encoded.length > 180000) { snack('Фото слишком большое даже после сжатия.'); return; }
+          refresh(() => groupAvatar = 'data:image/jpeg;base64,${base64Encode(encoded)}');
+        } catch (e) {
+          snack('Не удалось обработать фото: ${e.toString().replaceFirst('Exception: ', '')}');
+        } finally {
+          refresh(() => selectingGroupAvatar = false);
+        }
+      }
       String photoPermission = settings['photo'] == 'all' ? 'all' : 'admins';
       String infoPermission = settings['info'] == 'all' ? 'all' : 'admins';
       String addPermission = settings['addMembers'] == 'all' ? 'all' : 'admins';
@@ -818,10 +851,20 @@ class _MessengerState extends State<Messenger> {
           content: SizedBox(width: 460, height: 440, child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(controller: nameController, maxLength: 80, enabled: canManage,
+              TextField(controller: nameController, maxLength: 80, enabled: canRename,
                 decoration: const InputDecoration(labelText: 'Название группы')),
               const SizedBox(height: 8),
               Text('Твоя роль: $myRole', style: Theme.of(ctx).textTheme.bodySmall),
+              if (canChangePhoto) ...[
+                const SizedBox(height: 8),
+                Row(children: [
+                  CircleAvatar(radius: 24, backgroundImage: groupAvatar.startsWith('data:image/') ? MemoryImage(base64Decode(groupAvatar.substring(groupAvatar.indexOf(',') + 1))) : null,
+                    child: groupAvatar.isEmpty ? const Icon(Icons.group) : null),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(onPressed: selectingGroupAvatar ? null : () => pickGroupAvatar(refresh),
+                    icon: const Icon(Icons.photo_camera_outlined), label: Text(selectingGroupAvatar ? 'Обработка…' : 'Изменить фото')),
+                ]),
+              ],
               if (myRole == 'owner') ...[
                 const SizedBox(height: 10),
                 const Text('Права участников'),
@@ -913,12 +956,13 @@ class _MessengerState extends State<Messenger> {
                 child: const Text('Удалить группу', style: TextStyle(color: Colors.red)),
               ),
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть')),
-            if (canManage)
+            if (canRename || canChangePhoto || myRole == 'owner')
               FilledButton(onPressed: () {
                 final newName = nameController.text.trim();
                 if (newName.isEmpty) { snack('Название группы не может быть пустым'); return; }
                 final payload = <String, dynamic>{'groupId': groupId};
-                if (newName != details['name']) payload['name'] = newName;
+                if (canRename && newName != details['name']) payload['name'] = newName;
+                if (canChangePhoto && groupAvatar != (details['avatar']?.toString() ?? '')) payload['avatar'] = groupAvatar;
                 if (myRole == 'owner') payload['settings'] = {
                   'photo': photoPermission, 'info': infoPermission, 'addMembers': addPermission,
                 };
@@ -926,7 +970,7 @@ class _MessengerState extends State<Messenger> {
                 Navigator.pop(ctx);
                 if (payload.length > 1) snack('Сохраняем настройки группы…');
               }, child: const Text('Сохранить')),
-            if (canManage)
+            if (canAddMembers)
               OutlinedButton(onPressed: () { Navigator.pop(ctx); addGroupMembers(groupId); },
                 child: const Text('Добавить')),
           ],
