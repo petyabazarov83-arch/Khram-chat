@@ -14,6 +14,8 @@
   <!-- Подключение PWA Manifest и Client Script для приложений -->
   <link rel="manifest" href="manifest.json">
   <script src="features.js" defer></script>
+  <link rel="stylesheet" href="music.css">
+  <script src="music.js" defer></script>
 
   <style>
     :root {
@@ -1217,6 +1219,7 @@
         <h1 id="brand-title">ХРАМ</h1>
       </div>
       <div style="display:flex; gap:6px;">
+        <button class="btn-icon" id="open-music-btn" title="Музыка">🎵</button>
         <button class="btn-icon" id="create-group-btn" title="Создать групповой чат">👥+</button>
         <button class="btn-icon" id="sync-sim-btn" title="Поиск контактов">📱+</button>
         <button class="btn-icon" id="search-uid-btn" title="Найти пользователя по UID">🆔</button>
@@ -1366,6 +1369,27 @@
         </div>
       </div>
     </div>
+
+    <!-- Музыкальный раздел ХРАМа -->
+    <section id="music-modal" class="music-modal" aria-label="Музыка" aria-hidden="true">
+      <div class="music-shell">
+        <header class="music-header">
+          <div><div class="music-eyebrow">ХРАМ • МУЗЫКА</div><h2>Музыка</h2></div>
+          <button type="button" class="music-close" id="music-close-btn" aria-label="Закрыть">✕</button>
+        </header>
+        <form id="music-search-form" class="music-search">
+          <input id="music-search-input" type="search" maxlength="100" placeholder="Название песни или исполнитель..." autocomplete="off" aria-label="Поиск музыки">
+          <button type="submit" id="music-search-btn">Найти</button>
+        </form>
+        <p class="music-hint">Каталог независимых исполнителей. Условия лицензии указаны у каждого трека.</p>
+        <div id="music-status" class="music-status" role="status" aria-live="polite">Введи название песни или исполнителя.</div>
+        <div id="music-results" class="music-results"></div>
+        <div class="music-player">
+          <div class="music-now"><span>СЕЙЧАС ИГРАЕТ</span><strong id="music-now-title">Ничего не выбрано</strong><small id="music-now-artist">Выбери трек из поиска</small></div>
+          <audio id="music-audio" controls preload="none"></audio>
+        </div>
+      </div>
+    </section>
 
     <!-- Окно чата -->
     <div id="chat-window-modal" class="page">
