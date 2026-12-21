@@ -1754,7 +1754,9 @@ class _MessengerState extends State<Messenger> {
         final mediaUrl = resolveMediaUrl(m['content']);
         final reactions = (m['reactions'] as List? ?? const []).whereType<Map>().toList();
         return Align(alignment: mine ? Alignment.centerRight : Alignment.centerLeft, child: GestureDetector(
+          // На телефонах меню открывается долгим нажатием, на ПК — правой кнопкой мыши.
           onLongPress: () => messageActions(m),
+          onSecondaryTapUp: (_) => messageActions(m),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 320), margin: const EdgeInsets.symmetric(vertical: 4),
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
