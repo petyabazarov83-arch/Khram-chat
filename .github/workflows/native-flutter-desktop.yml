@@ -4,6 +4,7 @@ on:
     branches:
       - feature/khram-native-app
       - feature/native-parity-android-windows-2026-12-14
+      - feature/khram-group-settings-2026-12-21
   pull_request:
     branches: [main]
     paths:
