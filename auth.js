@@ -148,6 +148,7 @@ function createAuth({ app, io }) {
     );
     await pool.query("CREATE TABLE IF NOT EXISTS user_stickers (id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE, name TEXT NOT NULL, mime_type TEXT NOT NULL, image_data BYTEA NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()); CREATE INDEX IF NOT EXISTS user_stickers_owner_created ON user_stickers (owner_uid,created_at DESC)");
     await pool.query("CREATE TABLE IF NOT EXISTS owner_helpers (user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE, assigned_by TEXT NOT NULL REFERENCES users(uid), active BOOLEAN NOT NULL DEFAULT true, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), revoked_at TIMESTAMPTZ); CREATE INDEX IF NOT EXISTS owner_helpers_active ON owner_helpers (active,user_uid);");
+    await pool.query("CREATE TABLE IF NOT EXISTS user_account_bans (user_uid TEXT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE, reason TEXT NOT NULL DEFAULT '', expires_at TIMESTAMPTZ, created_by TEXT NOT NULL REFERENCES users(uid), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()); CREATE INDEX IF NOT EXISTS user_account_bans_expires ON user_account_bans (expires_at);");
     if (!ownerSetupCode && !ownerSetupCodeEnv.configured) {
       const existingOwner = await pool.query("SELECT 1 FROM users WHERE role='owner' LIMIT 1").catch(() => ({ rowCount: 0 }));
       if (existingOwner.rowCount) {
@@ -362,6 +363,13 @@ function createAuth({ app, io }) {
     } catch { res.status(500).json({ error: 'Не удалось загрузить профиль.' }); }
   });
 
+  async function getActiveBan(uid) {
+    const result = await pool.query(
+      'SELECT reason,expires_at FROM user_account_bans WHERE user_uid=$1 AND (expires_at IS NULL OR expires_at>NOW())',
+      [uid]
+    );
+    return result.rows[0] || null;
+  }
   async function httpAuth(req, res, next) {
     if (!sessionAuthEnabled) return res.status(503).json({ error: 'Авторизация ещё не настроена.' });
     const payload = verifyToken((req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
@@ -369,6 +377,8 @@ function createAuth({ app, io }) {
     try {
       const result = await pool.query('SELECT * FROM users WHERE uid=$1', [payload.sub]);
       if (!result.rows[0] || result.rows[0].is_active === false) return res.status(403).json({ error: 'Аккаунт отключён администрацией.' });
+      const ban = await getActiveBan(payload.sub);
+      if (ban) return res.status(403).json({ error: 'Аккаунт временно заблокирован создателем ХРАМА.', ban: { reason: ban.reason, expiresAt: ban.expires_at } });
       req.authUser = publicUser(result.rows[0]);
       next();
     } catch { res.status(500).json({ error: 'Не удалось проверить сессию.' }); }
@@ -434,6 +444,8 @@ function createAuth({ app, io }) {
     try {
       const result = await pool.query('SELECT * FROM users WHERE uid=$1', [payload.sub]);
       if (!result.rows[0] || result.rows[0].is_active === false) return next(new Error('ACCOUNT_DISABLED'));
+      const ban = await getActiveBan(payload.sub);
+      if (ban) return next(new Error('ACCOUNT_BANNED'));
       socket.authUser = publicUser(result.rows[0]);
       socket.userData = socket.authUser;
       next();

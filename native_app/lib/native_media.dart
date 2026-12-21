@@ -189,6 +189,7 @@ class _KhramVoicePlayerState extends State<KhramVoicePlayer> {
   PlayerState state = PlayerState.stopped;
   Duration position = Duration.zero;
   Duration duration = Duration.zero;
+  String? playbackError;
 
   @override
   void initState() {
@@ -203,12 +204,17 @@ class _KhramVoicePlayerState extends State<KhramVoicePlayer> {
   String _time(Duration value) => value.inMinutes.toString().padLeft(2, '0') + ':' + (value.inSeconds % 60).toString().padLeft(2, '0');
 
   Future<void> _toggle() async {
-    if (state == PlayerState.playing) {
-      await player.pause();
-    } else if (state == PlayerState.paused) {
-      await player.resume();
-    } else {
-      await player.play(UrlSource(widget.url));
+    try {
+      if (state == PlayerState.playing) {
+        await player.pause();
+      } else if (state == PlayerState.paused) {
+        await player.resume();
+      } else {
+        await player.play(UrlSource(widget.url));
+      }
+      if (mounted) setState(() => playbackError = null);
+    } catch (e) {
+      if (mounted) setState(() => playbackError = 'Не удалось воспроизвести аудио: ${e.toString()}');
     }
   }
 
@@ -248,6 +254,7 @@ class _KhramVoicePlayerState extends State<KhramVoicePlayer> {
       Expanded(child: Column(mainAxisSize: MainAxisSize.min, children: [
         _waveform(),
         Align(alignment: Alignment.centerRight, child: Text(_time(position) + ' / ' + _time(duration), style: const TextStyle(fontSize: 11))),
+        if (playbackError != null) Align(alignment: Alignment.centerLeft, child: Text(playbackError!, style: const TextStyle(color: Colors.orangeAccent, fontSize: 11))),
       ])),
     ]),
   );
@@ -263,17 +270,19 @@ class KhramVideoNotePlayer extends StatefulWidget {
 class _KhramVideoNotePlayerState extends State<KhramVideoNotePlayer> {
   late final VideoPlayerController controller;
   bool ready = false;
-  bool failed = false;
+  String? playbackError;
 
   @override
   void initState() {
     super.initState();
     controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
-    controller.initialize().then((_) {
+    controller.initialize().then((_) async {
       if (!mounted) return;
-      controller.setLooping(false);
+      await controller.setLooping(false);
       setState(() => ready = true);
-    }).catchError((_) { if (mounted) setState(() => failed = true); });
+    }).catchError((error) {
+      if (mounted) setState(() => playbackError = error.toString());
+    });
   }
 
   @override
@@ -282,27 +291,49 @@ class _KhramVideoNotePlayerState extends State<KhramVideoNotePlayer> {
     super.dispose();
   }
 
+  Future<void> _togglePlayback() async {
+    try {
+      if (controller.value.isPlaying) {
+        await controller.pause();
+      } else {
+        if (controller.value.position >= controller.value.duration) {
+          await controller.seekTo(Duration.zero);
+        }
+        await controller.play();
+      }
+      if (mounted) setState(() => playbackError = null);
+    } catch (e) {
+      if (mounted) setState(() => playbackError = e.toString());
+    }
+  }
+
   @override
   Widget build(BuildContext context) => SizedBox(
     width: 220,
-    height: 220,
-    child: ClipOval(child: Stack(fit: StackFit.expand, children: [
-      if (ready) FittedBox(
-        fit: BoxFit.cover,
-        child: SizedBox(width: controller.value.size.width, height: controller.value.size.height, child: VideoPlayer(controller)),
-      ) else ColoredBox(color: Colors.black, child: Center(child: failed ? const Icon(Icons.error_outline) : const CircularProgressIndicator())),
-      Center(child: IconButton.filled(
-        onPressed: !ready ? null : () {
-          if (controller.value.isPlaying) {
-            controller.pause();
-          } else {
-            if (controller.value.position >= controller.value.duration) controller.seekTo(Duration.zero);
-            controller.play();
-          }
-          setState(() {});
-        },
-        icon: Icon(controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
-      )),
-    ])),
+    height: 250,
+    child: Column(children: [
+      SizedBox(
+        width: 220,
+        height: 220,
+        child: ClipOval(child: Stack(fit: StackFit.expand, children: [
+          if (ready) FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox(width: controller.value.size.width, height: controller.value.size.height, child: VideoPlayer(controller)),
+          ) else ColoredBox(color: Colors.black, child: Center(child: playbackError != null
+            ? const Icon(Icons.error_outline, color: Colors.orangeAccent, size: 34)
+            : const CircularProgressIndicator())),
+          Center(child: IconButton.filled(
+            onPressed: !ready ? null : _togglePlayback,
+            icon: Icon(controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
+          )),
+        ])),
+      ),
+      if (playbackError != null)
+        Padding(padding: const EdgeInsets.only(top: 5), child: Text(
+          'Не удалось открыть видеокружок: ${playbackError!}',
+          maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: Colors.orangeAccent, fontSize: 11),
+        )),
+    ]),
   );
 }
