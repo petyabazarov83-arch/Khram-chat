@@ -217,7 +217,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Build Android 15 ARM64 release APK
-        run: flutter build apk --release --target-platform android-arm64 --verbose --dart-define=KHRAM_API_BASE_URL=https://khram-chat-production.up.railway.app
+        run: flutter build apk --release --target-platform android-arm,android-arm64 --verbose --dart-define=KHRAM_API_BASE_URL=https://khram-chat-production.up.railway.app
       - uses: actions/upload-artifact@v4
         with:
           name: khram-android-arm64-release
