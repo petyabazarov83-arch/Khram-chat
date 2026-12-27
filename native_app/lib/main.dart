@@ -74,7 +74,7 @@ class Api {
   static Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body, {bool auth = false}) async {
     final headers = <String, String>{'Content-Type': 'application/json'};
     if (auth && token != null) headers['Authorization'] = 'Bearer ' + token!;
-    final r = await http.post(uri(path), headers: headers, body: jsonEncode(body)).timeout(const Duration(seconds: 25));
+    final r = await http.post(uri(path), headers: headers, body: jsonEncode(body)).timeout(const Duration(minutes: 1));
     return _decodeResponse(r, 'POST', path);
   }
   static Future<Map<String, dynamic>> get(String path, {bool auth = false}) async {

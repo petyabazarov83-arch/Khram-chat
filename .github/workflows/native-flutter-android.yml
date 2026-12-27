@@ -6,6 +6,7 @@ on:
       - feature/native-parity-android-windows-2026-12-14
       - feature/khram-group-settings-2026-12-21
       - feature/khram-android-arm64-release-2026-12-27
+      - feature/khram-auth-timeout-update-safe-2026-12-27
   pull_request:
     branches:
       - main
@@ -22,6 +23,11 @@ permissions:
 jobs:
   android-debug:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     defaults:
       run:
         working-directory: native_app
@@ -216,11 +222,79 @@ jobs:
           path: native_app/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Build Android 15 ARM64 release APK
+      - name: Configure persistent Android release signing
+        working-directory: native_app
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > android/app/khram-release.jks
+          chmod 600 android/app/khram-release.jks
+          export ANDROID_KEYSTORE_PATH="$PWD/android/app/khram-release.jks"
+          python3 - <<'PY'
+          from pathlib import Path
+          candidates = [Path('android/app/build.gradle.kts'), Path('android/app/build.gradle')]
+          gradle = next((p for p in candidates if p.exists()), None)
+          if gradle is None:
+              raise SystemExit('Generated Android app Gradle file was not found')
+          source = gradle.read_text()
+          if gradle.suffix == '.kts':
+              block = '''
+          // Khram persistent release signing: same keystore must be used for every update.
+          android {
+              signingConfigs {
+                  create("khramRelease") {
+                      storeFile = file(System.getenv("ANDROID_KEYSTORE_PATH")!!)
+                      storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                  }
+              }
+              buildTypes {
+                  getByName("release") {
+                      signingConfig = signingConfigs.getByName("khramRelease")
+                  }
+              }
+          }
+          '''
+          else:
+              block = '''
+          // Khram persistent release signing: same keystore must be used for every update.
+          android {
+              signingConfigs {
+                  khramRelease {
+                      storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
+                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.khramRelease
+                  }
+              }
+          }
+          '''
+          if 'Khram persistent release signing' not in source:
+              gradle.write_text(source + '\\n' + block)
+          print('Persistent release signing configured.')
+          PY
+      - name: Explain release signing is not configured
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' || env.ANDROID_KEYSTORE_PASSWORD == '' || env.ANDROID_KEY_ALIAS == '' || env.ANDROID_KEY_PASSWORD == '' }}
+        run: echo "::warning::Release APK skipped. Configure the persistent Android signing secrets to create an APK that can update future installs in place."
+      - name: Build Android 15 ARM32 + ARM64 release APK
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
+        working-directory: native_app
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/native_app/android/app/khram-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: flutter build apk --release --target-platform android-arm,android-arm64 --verbose --dart-define=KHRAM_API_BASE_URL=https://khram-chat-production.up.railway.app
       - uses: actions/upload-artifact@v4
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
         with:
-          name: khram-android-arm64-release
+          name: khram-android-arm32-arm64-release
           path: native_app/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
