@@ -34,6 +34,8 @@ jobs:
         run: flutter create --platforms=windows .
       - name: Install packages
         run: flutter pub get
+      - name: Generate Khram app icons
+        run: dart run flutter_launcher_icons
       - name: Analyze app
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - name: Build Windows release
