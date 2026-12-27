@@ -5,6 +5,7 @@ on:
       - feature/khram-native-app
       - feature/native-parity-android-windows-2026-12-14
       - feature/khram-group-settings-2026-12-21
+      - feature/khram-android-arm64-release-2026-12-27
   pull_request:
     branches:
       - main
@@ -213,5 +214,13 @@ jobs:
         with:
           name: khram-native-android-debug
           path: native_app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build Android 15 ARM64 release APK
+        run: flutter build apk --release --target-platform android-arm64 --verbose --dart-define=KHRAM_API_BASE_URL=https://khram-chat-production.up.railway.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: khram-android-arm64-release
+          path: native_app/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
