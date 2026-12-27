@@ -4,8 +4,11 @@ on:
     branches:
       - feature/khram-native-app
       - feature/native-parity-android-windows-2026-12-14
+      - feature/khram-group-settings-2026-12-21
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - feature/native-parity-android-windows-2026-12-14
     paths:
       - "native_app/**"
       - ".github/workflows/native-flutter-android.yml"
@@ -39,16 +42,13 @@ jobs:
           if path is None:
               raise SystemExit('Android app Gradle file was not generated')
           source = path.read_text()
-          updated, count = re.subn(r'compileSdk\s*(?:=|Version)?\s*flutter\.compileSdkVersion', 'compileSdk = 36', source)
+          updated, count = re.subn(r'compileSdk\\s*(?:=|Version)?\\s*flutter\\.compileSdkVersion', 'compileSdk = 36', source)
           if count == 0:
-              updated, count = re.subn(r'compileSdk(?:Version)?\s*(?:=)?\s*34', 'compileSdk = 36', source)
-          if count == 0 and not re.search(r'compileSdk\s*=\s*36|compileSdkVersion\s+36|compileSdk\s+36', source):
+              updated, count = re.subn(r'compileSdk(?:Version)?\\s*(?:=)?\\s*34', 'compileSdk = 36', source)
+          if count == 0 and not re.search(r'compileSdk\\s*=\\s*36|compileSdkVersion\\s+36|compileSdk\\s+36', source):
               raise SystemExit('Could not safely set compileSdk to 36; inspect generated Gradle file')
           path.write_text(updated)
 
-          # Flutter plugins are separate Android Gradle modules. Configure their
-          # Android extension too; changing only :app leaves plugins such as
-          # file_picker on an older compileSdk.
           root_candidates = [Path('android/build.gradle.kts'), Path('android/build.gradle')]
           root_gradle = next((p for p in root_candidates if p.exists()), None)
           if root_gradle is None:
@@ -150,13 +150,13 @@ jobs:
                   gradle_files.extend(root.glob('*/android/build.gradle.kts'))
 
           pattern = re.compile(
-              r'(\bcompileSdk(?:Version)?\s*(?:=\s*|\s+))'
-              r'(?:flutter\.compileSdkVersion|[0-9]+)\b'
+              r'(\\bcompileSdk(?:Version)?\\s*(?:=\\s*|\\s+))'
+              r'(?:flutter\\.compileSdkVersion|[0-9]+)\\b'
           )
           changed = []
           for path in gradle_files:
               source = path.read_text()
-              updated, count = pattern.subn(r'\g<1>36', source)
+              updated, count = pattern.subn(r'\\g<1>36', source)
               if count:
                   path.write_text(updated)
                   changed.append((str(path), count))
