@@ -133,6 +133,8 @@ jobs:
           PY
       - name: Install packages
         run: flutter pub get
+      - name: Generate Khram app icons
+        run: dart run flutter_launcher_icons
       - name: Force compile SDK 36 in resolved Android plugins
         run: |
           python3 - <<'PY'
